@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><meta name="theme-color" content="#080b14"><title>ARCANA · The Magic Experience</title><link rel="stylesheet" href="./style.css?v=3"></head>
+<body>
+<main id="app">
+  <div id="world" aria-hidden="true"></div><canvas id="trace" aria-hidden="true"></canvas><div class="vignette"></div>
+  <header>
+    <a class="brand" href="#" id="home" aria-label="Arcana, return to spellcasting"><span class="sigil">✧</span><span><strong>ARCANA</strong><small>THE MAGIC EXPERIENCE</small></span></a>
+    <div class="toolbar">
+      <button class="icon" id="sound" aria-label="Enable sound" title="Sound"><span id="soundGlyph">♫</span></button>
+      <button class="icon" id="fullscreen" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+      <button class="icon" id="menu" aria-label="Menu" aria-expanded="false" title="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
+    </div>
+  </header>
+  <aside id="menuPanel" hidden><div class="panel-heading"><h2>Arcana</h2><button class="plain" id="closeMenu" aria-label="Close menu">×</button></div>
+    <div class="menu-modes" id="menuModes"></div>
+    <div class="line"></div><label>Realm actions</label><div id="menuContext" class="menu-modes"></div><div class="line"></div><label>Visual quality</label><div class="segments" id="quality"><button data-quality="lite">Lite</button><button data-quality="balanced" class="selected">Balanced</button><button data-quality="high">High</button></div>
+    <div class="line"></div><label for="radiance" class="radiance-label">Radiance <span id="radianceValue">110%</span></label><input id="radiance" type="range" min="65" max="150" step="5" value="110" aria-label="Radiance"><div class="line"></div><button class="action" id="rotate">Pause ambient rotation</button><button class="action" id="reset">Reset current realm</button><button class="action" id="fullMenu">Enter fullscreen</button><button class="action" id="soundMenu">Enable sound</button>
+  </aside>
+  <section class="experience" id="experience"><h1 id="heading">Arcane Spellcasting</h1><p id="instruction">Drag to rotate. Tap to release its light.</p><div id="context" class="context"></div></section>
+  <nav id="modebar" class="modebar" aria-label="Magical realms"></nav>
+  
+  <div id="toast" class="toast" role="status" hidden></div><div id="fallback" hidden>This browser cannot initialize the particle canvas.</div>
+</main>
+<script src="./arcana.js?v=4"></script>
+</body></html>
