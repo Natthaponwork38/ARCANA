@@ -1,12 +1,16 @@
 # ARCANA — The Magic Experience
 
-Interactive particle magic built for full-screen touch displays. Five realms: Spells, Grimoire, Orb, Portal, and Observatory.
+Interactive particle magic built for full-screen touch displays.
+
+- **V3 Classic:** Spells, Orb, Portal, Stars.
+- **V4 Expanded:** the four classic realms plus Ember Phoenix, Spirit Guardian (Silver Stag and Celestial Whale), Event Horizon, and Elemental Orb (Fire, Water, Lightning, Aether).
+
+Switch editions in the menu. Drag to rotate, pinch or scroll to zoom, and tap to interact. The menu also provides full-screen, quality, radiance, sound, and reset controls.
 
 ## Run
-Open `index.html` in a browser or serve the repository with a static HTTP server. No build step, dependencies, or account credentials are required.
 
-## GitHub Pages
-In **Settings → Pages**, choose **Deploy from a branch**, `main`, `/ (root)`, and save. Use the Pages URL shown by GitHub.
+Open `index.html` in a browser or serve this repository statically. No build step or external dependencies required.
 
-## Controls
-Drag to rotate, pinch or scroll to zoom, tap to interact. The menu provides quality, radiance, sound, reset, and full-screen controls. Designed for parked use only; does not communicate with or control the vehicle.
+[Open ARCANA on GitHub Pages](https://natthaponwork38.github.io/ARCANA/)
+
+Designed for parked use only; does not communicate with or control the vehicle.

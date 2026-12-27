@@ -20,3 +20,11 @@ header{padding:25px 30px 0}.brand{opacity:.85;gap:12px}.sigil{border:none;box-sh
 .radiance-label{display:flex!important;justify-content:space-between;align-items:center;font-size:14px!important}
 .radiance-label span{color:#f7dca4;font-variant-numeric:tabular-nums}
 #radiance{width:100%;margin:3px 0 5px;display:block;accent-color:#e8c58e;height:34px;cursor:pointer}
+
+
+/* Expanded realms retain the same car-friendly control surface. */
+.modebar{max-width:calc(100% - 24px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+.modebar::-webkit-scrollbar{display:none}
+.modebar button{flex:0 0 auto;min-width:clamp(65px,7vw,84px);padding-inline:9px}
+.edition{margin-bottom:10px}
+@media(max-width:620px){.modebar{justify-content:flex-start;max-width:calc(100% - 16px)}.modebar button{min-width:62px;padding-inline:5px;font-size:10px}}
