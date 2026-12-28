@@ -1,15 +1,16 @@
 # ARCANA — The Magic Experience
 
-Interactive particle magic built for full-screen touch displays.
+Interactive magic and celestial particle art for full-screen touch displays.
 
-- **V3 Classic:** Spells, Orb, Portal, Stars.
-- **V4 Expanded:** the four classic realms plus Ember Phoenix, Spirit Guardian (Silver Stag and Celestial Whale), Event Horizon, and Elemental Orb (Fire, Water, Lightning, Aether).
+Seven realms: Arcane Spellcasting, Mystic Orb, Arcane Portal, Wizard’s Observatory, Celestial Whale, Event Horizon, and Elemental Orb.
 
-Switch editions in the menu. Drag to rotate, pinch or scroll to zoom, and tap to interact. The menu also provides full-screen, quality, radiance, sound, and reset controls.
+Celestial Whale is a seamless holographic particle sculpture with shimmering stardust, a gently undulating tail, and flowing pectoral fins. All realms are available in one interface.
 
 ## Run
 
-Open `index.html` in a browser or serve this repository statically. No build step or external dependencies required.
+Open `index.html` or serve this repository statically. No build step or external dependencies required. Keep `whale-skin.js` alongside `arcana.js`.
+
+Drag to rotate, pinch or scroll to zoom, and tap to interact. The menu offers full-screen, quality, radiance, sound and reset controls.
 
 [Open ARCANA on GitHub Pages](https://natthaponwork38.github.io/ARCANA/)
 
