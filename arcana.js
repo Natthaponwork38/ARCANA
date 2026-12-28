@@ -89,8 +89,9 @@ function pectoralMotion(x,y,z,phase){
  const side=z<0?-1:1,u=clamp((az-.27)/1.17,0,1),lag=side*.16;
  // The tip lags the root; the two fins remain loosely coordinated rather
  // than flapping rigidly in unison. Motion is relaxed and whale-like.
- const bend=w*(.245*S(phase-u*1.70+lag)+.075*S(phase*1.31-u*2.60+.65+lag));
- const sweep=w*(.15*S(phase*.81-u*1.22+.68+lag*.8)+.04*S(phase*1.24-u*1.7));
+ const b=frame.breachMotion,spread=b?(.14*b.crest-.23*b.dive+.09*b.launch):0;
+ const bend=w*((b?1.30:1)*(.245*S(phase-u*1.70+lag)+.075*S(phase*1.31-u*2.60+.65+lag))+spread);
+ const sweep=w*((b?1.24:1)*(.15*S(phase*.81-u*1.22+.68+lag*.8)+.04*S(phase*1.24-u*1.7))+(b?.18*b.dive-.10*b.crest:0)*u);
  const sb=S(bend),cb=C(bend),ss=S(sweep),cs=C(sweep);
  const dx=x-.78,dy=y+.19,dz=az-.19;
  const yy=dy*cb+dz*sb,zz=-dy*sb+dz*cb;
@@ -174,6 +175,30 @@ function bezier3(p,u){
 function tangent3(p,u){
  const v=1-u;return [0,1,2].map(i=>3*v*v*(p[1][i]-p[0][i])+6*v*u*(p[2][i]-p[1][i])+3*u*u*(p[3][i]-p[2][i]));
 }
+// Breach is a continuous swimming manoeuvre, not a rigid ballistic translation.
+// The whale accelerates from below, releases into a curved leap, banks on the
+// crest, then leads the dive with its head and swims away under the star sea.
+// Non-uniform Hermite knots keep velocity continuous through all four phases.
+const breachKeys=[
+ [0,.035,1.55],[.17,.14,1.15],[.29,.28,.79],[.42,.405,.46],
+ [.53,.52,.335],[.63,.64,.40],[.75,.77,.73],[.86,.86,1.13],[1,.965,1.63]
+];
+function breachTrack(u,k){
+ let j=0;while(j<breachKeys.length-2&&u>breachKeys[j+1][0])j++;
+ const a=breachKeys[j],b=breachKeys[j+1],l=breachKeys[Math.max(0,j-1)],r=breachKeys[Math.min(breachKeys.length-1,j+2)],h=b[0]-a[0],v=clamp((u-a[0])/h,0,1);
+ const slope=(p,q)=>(q[k]-p[k])/(q[0]-p[0]);
+ let m0=slope(l,b),m1=slope(a,r);
+ if(k===2&&j===4)m0=0;
+ if(k===2&&j===3)m1=0;
+ const v2=v*v,v3=v2*v;
+ return [(2*v3-3*v2+1)*a[k]+(v3-2*v2+v)*h*m0+(-2*v3+3*v2)*b[k]+(v3-v2)*h*m1,
+ ((6*v2-6*v)*a[k]+(3*v2-4*v+1)*h*m0+(-6*v2+6*v)*b[k]+(3*v2-2*v)*h*m1)/h];
+}
+function breachMotion(u){
+ const window=(a,b,c,d)=>smooth01((u-a)/(b-a))*(1-smooth01((u-c)/(d-c)));
+ return {launch:window(.02,.18,.30,.43),crest:window(.31,.46,.59,.72),dive:window(.55,.70,.87,.98),
+  flight:window(.26,.38,.68,.81),u};
+}
 // Camera-space trajectories share a fixed focal length. For side and diagonal
 // passages, lift the art-directed framing curve into three dimensions using
 // its depth profile, then derive heading from the actual spatial tangent.
@@ -202,12 +227,13 @@ function scenePose(s,u){
   return {world,vel,d,scale:LENS_DISTANCE/Math.max(d,2.9),rate:dd/Math.max(d,2.9),pos:[.5+world[0]*F/(Math.max(d,.8)*W),.5-world[1]*F/(Math.max(d,.8)*H)]};
  }
  if(s.kind==='breach'){
-  // A ballistic arc in camera space: horizontal velocity is steady,
-  // vertical velocity decreases to zero then becomes downward. A gentle
-  // depth excursion keeps the side silhouette readable.
+  const [px,dx]=breachTrack(u,1),[py,dy]=breachTrack(u,2);
+  // Camera-relative size changes arise from real depth; turn a little across
+  // the viewer during the lift and dive, never present a purely axial view.
   const d=s.depth-s.depthArc*S(PI*u)**2,dPrime=-s.depthArc*PI*S(TAU*u);
-  const x=mix(s.x0,s.x1,u),y=mix(s.y0,s.y1,u)+4*s.arcHeight*u*(1-u);
-  const world=[x,y,-d],vel=[s.x1-s.x0,s.y1-s.y0+4*s.arcHeight*(1-2*u),-dPrime];
+  const span=W<H?.82:1,xx=s.direction*(px-.5)*span,xxPrime=s.direction*dx*span;
+  const x=xx*W*d/F,y=(.5-py)*H*d/F;
+  const world=[x,y,-d],vel=[W/F*(xxPrime*d+xx*dPrime),H/F*(-dy*d+(.5-py)*dPrime),-dPrime];
   return {world,vel,d,scale:LENS_DISTANCE/d,rate:-dPrime/d,pos:[.5+x*F/(d*W),.5-y*F/(d*H)]};
  }
  const p=bezier2(s.points,u),dp=tangent2(s.points,u),[scale,rate]=shotDepth(s,u),d=LENS_DISTANCE/scale;
@@ -218,8 +244,9 @@ function shotOrientation(s,u,pose){
  if(!pose||!pose.vel)pose=scenePose(s,u);
  const [x,y,z]=pose.vel,len=Math.hypot(x,y,z)||1,fx=x/len,fy=y/len,fz=z/len;
  const yaw=Math.atan2(-fz,fx),pitch=Math.atan2(fy,Math.hypot(fx,fz));
- // Small axial banking follows curvature. The breach is the only full roll.
- const roll=s.kind==='breach'?s.rollSign*1.62*smooth01((u-.19)/.31)*(1-smooth01((u-.57)/.28)):
+ // Small axial banking follows curvature; the breach adds a cresting roll.
+ const b=s.kind==='breach'?breachMotion(u):null;
+ const roll=b?s.rollSign*(.17*b.launch+1.02*b.crest-.27*b.dive):
    s.kind==='head-on'?s.side*.26*C(TAU*s.cycles*(u-.75)):.14*S(u*TAU+s.bankSeed)+.035*S(u*PI*3);
  return quatMul(quatMul(qY(yaw),qZ(pitch)),qX(roll));
 }
@@ -230,11 +257,8 @@ function headOnShot(){
   duration:rand(70,81),bankSeed:rand(0,TAU),rollSign:side};
 }
 function breachShot(){
- const right=R()<.5,depth=rand(11.9,13.0),depthArc=rand(.65,.95),F=focalLength();
- const x0=(right?rand(.17,.24):rand(.76,.83))-.5,x1=(right?rand(.76,.83):rand(.17,.24))-.5;
- const s0=rand(1.38,1.48),s1=rand(1.41,1.50),top=rand(.36,.40);
- const y0=(.5-s0)*H*depth/F,y1=(.5-s1)*H*depth/F,apex=(.5-top)*H*(depth-depthArc)/F;
- return {kind:'breach',entry:3,exit:3,depth,depthArc,x0:x0*W*depth/F,x1:x1*W*depth/F,y0,y1,arcHeight:apex-(y0+y1)/2,duration:rand(29,34),rollSign:right?1:-1};
+ const right=R()<.5,depth=rand(12.0,13.1),depthArc=rand(1.15,1.65);
+ return {kind:'breach',entry:3,exit:3,depth,depthArc,direction:right?1:-1,duration:rand(26,30),rollSign:right?1:-1};
 }
 function makeShot(first=false,forced=null){
  if(first){
@@ -266,7 +290,7 @@ function makeShot(first=false,forced=null){
 // The map is sampled once per passage, not per particle or animation frame.
 const PACE_STEPS=192;
 function paceShot(s){
- if(s.kind==='breach')return s; // Time is the ballistic parameter, not an eased camera curve.
+ if(s.kind==='breach')return s; // The stroke, banking and trajectory share authored phase time.
  const times=new Float64Array(PACE_STEPS+1);
  for(let i=0;i<PACE_STEPS;i++){
   const u=(i+.5)/PACE_STEPS,pose=scenePose(s,u);
@@ -316,9 +340,9 @@ function sprayStars(x,y,power=1){
 }
 function beginCinema(){
  entryBag=shuffled([0,1,2,3]);exitBag=[];styleBag=shuffled(cineStyles.filter(k=>k!=='head-on'&&k!=='breach'));seaSpray=[];starWake=[];seaRipples=[];
- // Let the user see the new direct approach early, then the star breach,
- // followed by a fresh shuffled deck indefinitely, with all four edges.
- styleBag.push('breach','head-on');
+ // Preview the revised breach after the opening retreat, then the direct
+ // approach, followed by fresh shuffled decks indefinitely.
+ styleBag.push('head-on','breach');
  const shot=paceShot(makeShot(true)),pose=scenePose(shot,0);
  cine={shot,elapsed:0,gap:0,q:manualWhaleQ(),world:pose.world,pos:pose.pos,scale:pose.scale,depth:pose.d,visible:true,seaAlpha:0,previousY:null,previousContacts:null,passCount:0,age:0,swimPhase:orbitTime*1.27+.18*S(orbitTime*.41),finPhase:orbitTime*.95+.16*S(orbitTime*.32),opacity:1,strokeForce:1,wakeClock:0,dt:0};
 }
@@ -329,11 +353,13 @@ function updateCinema(dt){
  const blend=smooth01(c.age/4.5),breaching=c.shot.kind==='breach';
  // Long, gentle power strokes alternating with relaxed gliding. A very
  // small modulation in forward speed links the locomotion to the flukes.
- const air=breaching?smooth01((.79-(c.pos?.[1]??1))/.26):0;
- c.swimPhase+=dt*mix(1.27,breaching?mix(.87,.27,air):.52,blend);
- c.finPhase+=dt*mix(.95,breaching?mix(.60,.22,air):.42,blend);
+ const b=breaching?breachMotion(clamp(c.elapsed/c.shot.duration,0,1)):null;
+ // The leap never freezes the spine. Strong initial strokes, a continuous
+ // wave in flight, and a stronger recovery stroke after the head dives.
+ c.swimPhase+=dt*mix(1.27,b?.83+.56*b.launch+.36*b.dive:.52,blend);
+ c.finPhase+=dt*mix(.95,b?.68+.28*b.launch+.24*b.dive:.42,blend);
  const thrust=.5+.5*S(c.swimPhase-1.65);
- c.strokeForce=mix(c.strokeForce,breaching?mix(1.08+.18*thrust,.32+.13*thrust,air):.86+.19*thrust,1-Math.exp(-dt*.9));
+ c.strokeForce=mix(c.strokeForce,b?.86+.33*b.launch+.28*b.dive+.18*thrust:.86+.19*thrust,1-Math.exp(-dt*(b?1.4:.9)));
  for(let i=seaRipples.length-1;i>=0;i--){seaRipples[i].life-=dt;if(seaRipples[i].life<=0)seaRipples.splice(i,1)}
  for(let i=seaSpray.length-1;i>=0;i--){const p=seaSpray[i];p.life-=dt;if(p.life<=0){seaSpray.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=.052*dt;p.vx*=Math.exp(-.21*dt)}
  for(let i=starWake.length-1;i>=0;i--){const p=starWake[i];p.life-=dt;if(p.life<=0){starWake.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;}
@@ -341,13 +367,14 @@ function updateCinema(dt){
  if(c.elapsed>s.duration){
   c.visible=false;c.seaAlpha=0;
   if(c.elapsed<s.duration+c.gap)return;
-  c.shot=s=paceShot(makeShot());c.elapsed=0;c.gap=rand(.65,1.3);c.passCount++;c.previousY=null;c.previousContacts=null;
+  c.shot=s=paceShot(makeShot());c.elapsed=0;c.gap=rand(.65,1.3);c.passCount++;c.previousY=null;c.previousContacts=null;c.seaDripClock=0;
   c.q=shotOrientation(s,0,scenePose(s,0));
  }
  const u=shotProgress(s,c.elapsed),pose=scenePose(s,u),{pos,scale,world,d}=pose,target=shotOrientation(s,u,pose);
- const response=1-Math.exp(-dt*(s.kind==='breach'?1.65:1.35));
+ c.breachMotion=s.kind==='breach'?breachMotion(u):null;
+ const response=1-Math.exp(-dt*(s.kind==='breach'?3.2:1.35));
  const angle=2*Math.acos(clamp(Math.abs(c.q.reduce((sum,x,i)=>sum+x*target[i],0)),0,1));
- const maxTurn=s.kind==='breach'?.46:mix(.30,.18,smooth01((scale-.9)/1.3));
+ const maxTurn=s.kind==='breach'?.78:mix(.30,.18,smooth01((scale-.9)/1.3));
  c.q=quatSlerp(c.q,target,Math.min(response,maxTurn*dt/Math.max(.000001,angle)));if(s.first&&u<.045)c.q=quatSlerp(s.initialQ,c.q,smooth01(u/.045));
  c.pos=pos;c.world=world;c.depth=d;c.scale=scale;c.matrix=quatMatrix(c.q);
  // Fade an approaching silhouette from distant dark space; real distance,
@@ -356,19 +383,7 @@ function updateCinema(dt){
  const pad=edgeMargin(scale)+35;
  c.visible=s.kind==='head-on'?d>-4.1:(d>NEAR_PLANE&&pos[0]*W>-pad&&pos[0]*W<W+pad&&pos[1]*H>-pad&&pos[1]*H<H+pad);
  c.seaAlpha=s.kind==='breach'?smooth01(u/.075)*smooth01((1-u)/.095):0;
- if(s.kind==='breach'){
-  // Splash follows the nose and flukes across the star-water surface,
-  // rather than erupting at the centre of an airborne whale.
-  const F=focalLength(),m=c.matrix,contacts=[2.18,-2.57].map(a=>{
-   const dd=-world[2]-m[6]*a;
-   return [.5+(world[0]+m[0]*a)*F/(dd*W),.5-(world[1]+m[3]*a)*F/(dd*H)];
-  });
-  if(c.previousContacts)contacts.forEach((p,i)=>{
-   const prev=c.previousContacts[i],surf=seaSurface(p[0]),up=prev[1]>=surf&&p[1]<surf,down=prev[1]<=surf&&p[1]>surf;
-   if(up||down)sprayStars(p[0],surf,i===0?(up?1.02:1.42):(up?.62:.90));
-  });
-  c.previousContacts=contacts;
- }
+
  c.previousY=pos[1];const route=(s.entry===null?'center':s.entry)+'-'+s.exit;if(app.dataset.whalePass!==s.kind)app.dataset.whalePass=s.kind;if(app.dataset.whaleRoute!==route)app.dataset.whaleRoute=route;
 }
 function drawStarSea(){
@@ -410,6 +425,7 @@ const frame={};
 function prepareWhale(){
  const clock=orbitTime,cinematic=whaleView==='free'&&cine!==null;
  const phase=cinematic?cine.swimPhase:clock*1.27+.18*S(clock*.41),amp=.46*(.86+.14*S(clock*.37)),blend=cinematic?smooth01(cine.age/3.5):0;
+ const bm=cinematic?cine.breachMotion:null;
  const breathing=.91+.09*S(phase*.28),broad=.80*breathing*(cinematic?cine.strokeForce:1);
  for(let i=0;i<=512;i++){
   const x=-3.3+i*6/512,f=clamp((.38-x)/2.82,0,1),w=phase-f*1.34,k=i*4;
@@ -422,12 +438,23 @@ function prepareWhale(){
    const wide=env*S(lag),wideSlope=-(broad*1.72*Math.pow(u,.72)*S(lag)-2.25*env*C(lag))/5.9;
    dis=mix(dis,wide,blend);slope=mix(slope,wideSlope,blend);
    pitch=mix(pitch,.20*S(phase-2.75),blend);twist=blend*(.018+.075*u)*S(phase*.78-u*1.7);
+   if(bm){
+    // A coherent arch runs through the whole spine. As the nose turns down,
+    // the middle and flukes lag before following; no independent rigid fins.
+    const center=x-.18,arch=.105*bm.launch-.18*bm.crest-.12*bm.dive;
+    const tail=Math.max(0,-x-.55),nose=Math.max(0,x-.35);
+    const tip=.032*bm.launch-.070*bm.dive;
+    dis+=.5*arch*center*center+tip*nose*nose+.026*bm.crest*tail*tail;
+    slope+=arch*center+2*tip*nose-.052*bm.crest*tail;
+    pitch+=.16*S(phase-2.50)*(bm.launch+bm.flight+bm.dive);
+    twist+=.12*bm.crest*u*S(phase*.65-u*2.1);
+   }
   }
   const bend=Math.atan(slope);
   swimLUT[k]=dis;swimLUT[k+1]=S(bend)*.85;swimLUT[k+2]=C(bend);swimLUT[k+3]=pitch;swimTwist[i*2]=S(twist);swimTwist[i*2+1]=C(twist);
  }
  const bank=cinematic?.028*S(phase*.39):.041*S(clock*.31),pitch=cinematic?.046*S(phase+.70):.039*S(phase+.70),angle=ry+S(spin*2)*.32;
- Object.assign(frame,{sb:S(bank),cb:C(bank),sp:S(pitch),cp:C(pitch),cy:C(angle),sy:S(angle),cx:C(rx),sx:S(rx),dx:cinematic?.035*S(phase*.38):.10*S(clock*.32),dy:cinematic?.034*S(phase+.35)+.027*S(phase*.34):.049*S(phase+.35)+.035*S(clock*.21),finPhase:cinematic?cine.finPhase:clock*.95+.16*S(clock*.32),scale:cinematic?whaleBaseScale()*cine.scale:whaleZoom(),ox:cinematic?cine.pos[0]*W:W*.5,oy:cinematic?cine.pos[1]*H:H*(immersion?.50:.41),cinematic,matrix:cinematic?cine.matrix:null,distance:cinematic?Math.max(cine.depth,2.9):7,lens:cinematic?focalLength():0,world:cinematic?cine.world:null,axial:cinematic?smooth01((Math.abs(cine.matrix[6])-.70)/.30):0,breach:cinematic&&cine.shot.kind==='breach',opacity:cinematic?cine.opacity:1});
+ Object.assign(frame,{sb:S(bank),cb:C(bank),sp:S(pitch),cp:C(pitch),cy:C(angle),sy:S(angle),cx:C(rx),sx:S(rx),dx:cinematic?.035*S(phase*.38):.10*S(clock*.32),dy:cinematic?.034*S(phase+.35)+.027*S(phase*.34):.049*S(phase+.35)+.035*S(clock*.21),finPhase:cinematic?cine.finPhase:clock*.95+.16*S(clock*.32),scale:cinematic?whaleBaseScale()*cine.scale:whaleZoom(),ox:cinematic?cine.pos[0]*W:W*.5,oy:cinematic?cine.pos[1]*H:H*(immersion?.50:.41),cinematic,matrix:cinematic?cine.matrix:null,distance:cinematic?Math.max(cine.depth,2.9):7,lens:cinematic?focalLength():0,world:cinematic?cine.world:null,axial:cinematic?smooth01((Math.abs(cine.matrix[6])-.70)/.30):0,breach:cinematic&&cine.shot.kind==='breach',breachMotion:bm,opacity:cinematic?cine.opacity:1});
 }
 const qp=new Float32Array(4),projectedWorld=new Float64Array(3);
 function swimProject(x,y,z){
@@ -454,7 +481,7 @@ function swimProject(x,y,z){
   qp[2]=clamp(o.distance/dist,.12,2.3);qp[3]=smooth01((dist-NEAR_PLANE)/.72);
   if(o.breach){
    const water=seaSurface(qp[0]/W),submerged=smooth01((qp[1]/H-water+.012)/.13);
-   qp[3]*=1-.97*submerged;
+   qp[3]*=1-.83*submerged;
   }
   return qp;
  }
@@ -497,8 +524,38 @@ function drawStarWake(){
   add(W*.5+p.x*scale,H*.5-p.y*scale,p.size*clamp(Math.sqrt(scale/120),.46,1.8),PAL[5][p.col],a);
  }
 }
+function breachSurfaceContacts(){
+ const c=cine;if(!c?.breachMotion||!c.dt)return;
+ // Follow the actual bent, flipper-flexing skin rather than the previous
+ // rigid head/tail estimates. Sparkling water peels from the moving shape.
+ const points=[[2.32,.56,0],[.70,-.18,.63],[-.64,-.13,0],[-2.88,.05,.70]];
+ const contacts=points.map(p=>{const q=swimProject(...p);return [q[0]/W,q[1]/H]});
+ if(c.previousContacts)contacts.forEach((p,i)=>{
+  const prev=c.previousContacts[i],surf=seaSurface(p[0]),prevSurf=seaSurface(prev[0]);
+  const up=prev[1]>=prevSurf&&p[1]<surf,down=prev[1]<=prevSurf&&p[1]>surf;
+  if((up||down)&&c.breachMotion.u>.08&&c.breachMotion.u<.93){
+   const power=i===0?(up?.95:1.20):i===3?(up?.97:.80):.43;
+   sprayStars(p[0],surf,power);
+  }
+ });
+ c.previousContacts=contacts;
+ c.seaDripClock=(c.seaDripClock||0)+c.dt;
+ if(c.seaDripClock>.09){
+  c.seaDripClock%=.09;
+  contacts.forEach((p,i)=>{
+   const surf=seaSurface(p[0]),h=surf-p[1];
+   if(p[0]<0||p[0]>1||h<-.018||h>.42||c.breachMotion.u>.81)return;
+   const fade=1-smooth01(h/.42),count=Math.ceil(4*fade);
+   for(let n=0;n<count;n++){
+    const life=rand(.9,2.0);
+    seaSpray.push({x:p[0]+normal()*.009,y:p[1]+normal()*.009,vx:normal()*.021*H/W,vy:rand(-.025,.015),life,max:life,size:rand(1.1,3.3),col:n%3});
+   }
+  });
+  if(seaSpray.length>650)seaSpray.splice(0,seaSpray.length-650);
+ }
+}
 function drawWhaleMist(){
- loadSkin();prepareWhale();
+ loadSkin();prepareWhale();if(frame.breach)breachSurfaceContacts();
  const last=(skinCount+volumeCount)*10,step=quality==='lite'?4:quality==='balanced'?2:1;
  const portrait=W<H,density=(portrait?.55:1)*frame.opacity*mix(1,.24,frame.axial);
  for(let j=skinCount*10;j<last;j+=10*step){
