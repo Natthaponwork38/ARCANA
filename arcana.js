@@ -121,33 +121,347 @@ function loadSkin(){
 // Sapphire, turquoise, icy mint, violet and a restrained scattering of old gold.
 const skinColors=['#4a91e9','#6bbaff','#69e2f2','#9cfaef','#d8ffff','#9c8bff','#bfa3ff','#ffe8a7','#ffbe73'].map(hex);
 const fogColors=['#204fa1','#3078c9','#298bb4','#479ed0','#6659c7','#8c63c5'].map(hex);
+// Celestial Whale: a second, hands-free cinematic view. A shuffled deck of
+// entrances, exits and depth profiles gives variety without repeating a cut.
+// Every cut occurs beyond the frame, while visible passes are continuous.
+let whaleView='interactive',cine=null,entryBag=[],exitBag=[],styleBag=[],seaSpray=[],starWake=[],seaRipples=[];
+const seaStars=Array.from({length:1750},(_,i)=>({x:R(),z:R(),j:normal(),phase:R()*TAU,size:rand(1.4,4.6),c:i%11===0?3:i%3}));
+const cineStyles=['close','approach','retreat','drift','distant','head-on','breach'];
+function shuffled(a){const b=a.slice();for(let i=b.length-1;i>0;i--){const j=Math.floor(R()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b}
+function takeEdge(which,avoid=-1){
+ let bag=which==='entry'?entryBag:exitBag;
+ if(!bag.length){bag=shuffled([0,1,2,3]);if(which==='entry')entryBag=bag;else exitBag=bag}
+ let i=bag.findIndex(e=>e!==avoid);
+ if(i<0){ // Keep the remaining direction for the next pass; never enter and exit through the same edge.
+  bag.push(...shuffled([0,1,2,3].filter(e=>e!==avoid)));i=bag.findIndex(e=>e!==avoid);
+ }
+ return bag.splice(i,1)[0];
+}
+function takeStyle(){
+ if(!styleBag.length){styleBag=shuffled(cineStyles);if(cine&&styleBag[styleBag.length-1]===cine.shot.kind)[styleBag[0],styleBag[styleBag.length-1]]=[styleBag[styleBag.length-1],styleBag[0]]}
+ return styleBag.pop();
+}
+const qX=a=>[S(a/2),0,0,C(a/2)],qY=a=>[0,S(a/2),0,C(a/2)],qZ=a=>[0,0,S(a/2),C(a/2)];
+function quatMul(a,b){return [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]]}
+function quatSlerp(a,b,f){
+ let d=a.reduce((v,x,i)=>v+x*b[i],0);if(d<0){b=b.map(x=>-x);d=-d}d=clamp(d,0,1);
+ if(d>.9995){const q=a.map((x,i)=>mix(x,b[i],f)),l=Math.hypot(...q)||1;return q.map(x=>x/l)}
+ const th=Math.acos(d),s=S(th),j=S((1-f)*th)/s,k=S(f*th)/s;return a.map((x,i)=>x*j+b[i]*k)
+}
+function quatMatrix(q){const [x,y,z,w]=q;return [1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w),2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w),2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]}
+function manualWhaleQ(){return quatMul(qX(rx),qY(ry+S(spin*2)*.32))}
+function whaleBaseScale(){return Math.min(W*(W<H?.137:.157),H*(immersion?.205:.18))}
+function edgeMargin(scale){return 6.35*whaleBaseScale()*scale+100}
+function edgePoint(edge,scale,along=rand(.17,.83)){
+ const pad=edgeMargin(scale);return edge===0?[-pad/W,along]:edge===1?[1+pad/W,along]:edge===2?[along,-pad/H]:[along,1+pad/H]
+}
+function bezier2(p,u){
+ const v=1-u;return [v*v*v*p[0][0]+3*v*v*u*p[1][0]+3*v*u*u*p[2][0]+u*u*u*p[3][0],v*v*v*p[0][1]+3*v*v*u*p[1][1]+3*v*u*u*p[2][1]+u*u*u*p[3][1]]
+}
+function tangent2(p,u){
+ const v=1-u;return [3*v*v*(p[1][0]-p[0][0])+6*v*u*(p[2][0]-p[1][0])+3*u*u*(p[3][0]-p[2][0]),3*v*v*(p[1][1]-p[0][1])+6*v*u*(p[2][1]-p[1][1])+3*u*u*(p[3][1]-p[2][1])]
+}
+function shotDepth(s,u){
+ const up=u<s.peakAt,h=up?s.peakAt:1-s.peakAt,v=clamp(up?u/h:(u-s.peakAt)/h,0,1);
+ const a=Math.log(up?s.startScale:s.peak),b=Math.log(up?s.peak:s.endScale);
+ return [Math.exp(mix(a,b,smooth01(v))),(b-a)*6*v*(1-v)/h]
+}
+const LENS_DISTANCE=8.6,NEAR_PLANE=.80;
+function focalLength(){return whaleBaseScale()*LENS_DISTANCE}
+function bezier3(p,u){
+ const v=1-u;return [0,1,2].map(i=>v*v*v*p[0][i]+3*v*v*u*p[1][i]+3*v*u*u*p[2][i]+u*u*u*p[3][i]);
+}
+function tangent3(p,u){
+ const v=1-u;return [0,1,2].map(i=>3*v*v*(p[1][i]-p[0][i])+6*v*u*(p[2][i]-p[1][i])+3*u*u*(p[3][i]-p[2][i]));
+}
+// Camera-space trajectories share a fixed focal length. For side and diagonal
+// passages, lift the art-directed framing curve into three dimensions using
+// its depth profile, then derive heading from the actual spatial tangent.
+function scenePose(s,u){
+ const F=focalLength();
+ if(s.kind==='head-on'){
+  // A vertical wave in depth. The horizontal motion is a quarter phase
+  // apart, so the whale shows a three-quarter view even at wave crests.
+  // Ease forward progress in the near-middle section, allowing a
+  // proper climbing/diving profile before the final sweep past the lens.
+  const keys=[[0,s.far,-58],[.62,12,-22],[.82,7,-31],[1,-5.8,-93]];
+  let k=u<.62?0:u<.82?1:2;
+  const a=keys[k],b=keys[k+1],h=b[0]-a[0],v0=(u-a[0])/h,v2=v0*v0,v3=v2*v0;
+  const d=(2*v3-3*v2+1)*a[1]+(v3-2*v2+v0)*h*a[2]+(-2*v3+3*v2)*b[1]+(v3-v2)*h*b[2];
+  const dd=-((6*v2-6*v0)*a[1]+(3*v2-4*v0+1)*h*a[2]+(-6*v2+6*v0)*b[1]+(3*v2-2*v0)*h*b[2])/h;
+  const theta=TAU*(s.cycles*(u-.75)+1),omega=TAU*s.cycles;
+  const f=d-8.3,root=Math.sqrt(f*f+4),ref=8.3+(f+root)*.5,refPrime=-dd*(1+f/root)*.5;
+  const sx=s.side*s.ampX*C(theta),sy=s.vertical*s.ampY*S(theta);
+  const dx=-s.side*s.ampX*omega*S(theta),dy=s.vertical*s.ampY*omega*C(theta);
+  // Final rising/falling sweep continues beside the lens, rather than
+  // looking like a transparent sphere coming straight at the viewer.
+  const v=Math.max(0,u-.75),exit=s.vertical*78*v*v,exitPrime=s.vertical*156*v;
+  const cross=Math.max(0,u-.58),xSweep=-s.side*21*cross*cross,xSweepPrime=-s.side*42*cross;
+  const world=[W/F*(sx*ref+xSweep),H/F*(sy*ref+exit),-d];
+  const vel=[W/F*(dx*ref+sx*refPrime+xSweepPrime),H/F*(dy*ref+sy*refPrime+exitPrime),dd];
+  return {world,vel,d,scale:LENS_DISTANCE/Math.max(d,2.9),rate:dd/Math.max(d,2.9),pos:[.5+world[0]*F/(Math.max(d,.8)*W),.5-world[1]*F/(Math.max(d,.8)*H)]};
+ }
+ if(s.kind==='breach'){
+  // A ballistic arc in camera space: horizontal velocity is steady,
+  // vertical velocity decreases to zero then becomes downward. A gentle
+  // depth excursion keeps the side silhouette readable.
+  const d=s.depth-s.depthArc*S(PI*u)**2,dPrime=-s.depthArc*PI*S(TAU*u);
+  const x=mix(s.x0,s.x1,u),y=mix(s.y0,s.y1,u)+4*s.arcHeight*u*(1-u);
+  const world=[x,y,-d],vel=[s.x1-s.x0,s.y1-s.y0+4*s.arcHeight*(1-2*u),-dPrime];
+  return {world,vel,d,scale:LENS_DISTANCE/d,rate:-dPrime/d,pos:[.5+x*F/(d*W),.5-y*F/(d*H)]};
+ }
+ const p=bezier2(s.points,u),dp=tangent2(s.points,u),[scale,rate]=shotDepth(s,u),d=LENS_DISTANCE/scale;
+ const x=(p[0]-.5)*W*d/F,y=(.5-p[1])*H*d/F;
+ return {world:[x,y,-d],vel:[W*d/F*dp[0]-x*rate,-H*d/F*dp[1]-y*rate,d*rate],d,scale,rate,pos:p};
+}
+function shotOrientation(s,u,pose){
+ if(!pose||!pose.vel)pose=scenePose(s,u);
+ const [x,y,z]=pose.vel,len=Math.hypot(x,y,z)||1,fx=x/len,fy=y/len,fz=z/len;
+ const yaw=Math.atan2(-fz,fx),pitch=Math.atan2(fy,Math.hypot(fx,fz));
+ // Small axial banking follows curvature. The breach is the only full roll.
+ const roll=s.kind==='breach'?s.rollSign*1.62*smooth01((u-.19)/.31)*(1-smooth01((u-.57)/.28)):
+   s.kind==='head-on'?s.side*.26*C(TAU*s.cycles*(u-.75)):.14*S(u*TAU+s.bankSeed)+.035*S(u*PI*3);
+ return quatMul(quatMul(qY(yaw),qZ(pitch)),qX(roll));
+}
+function headOnShot(){
+ const side=R()<.5?-1:1,vertical=R()<.5?-1:1;
+ return {kind:'head-on',entry:'depth',exit:'camera',far:rand(39,50),
+  side,vertical,cycles:rand(1.27,1.43),ampX:rand(.125,.165),ampY:rand(.205,.25),
+  duration:rand(70,81),bankSeed:rand(0,TAU),rollSign:side};
+}
+function breachShot(){
+ const right=R()<.5,depth=rand(11.9,13.0),depthArc=rand(.65,.95),F=focalLength();
+ const x0=(right?rand(.17,.24):rand(.76,.83))-.5,x1=(right?rand(.76,.83):rand(.17,.24))-.5;
+ const s0=rand(1.38,1.48),s1=rand(1.41,1.50),top=rand(.36,.40);
+ const y0=(.5-s0)*H*depth/F,y1=(.5-s1)*H*depth/F,apex=(.5-top)*H*(depth-depthArc)/F;
+ return {kind:'breach',entry:3,exit:3,depth,depthArc,x0:x0*W*depth/F,x1:x1*W*depth/F,y0,y1,arcHeight:apex-(y0+y1)/2,duration:rand(29,34),rollSign:right?1:-1};
+}
+function makeShot(first=false,forced=null){
+ if(first){
+  const q=manualWhaleQ(),m=quatMatrix(q),x=.5,y=immersion?.50:.41,scale=zoom;
+  const fx=m[0],fy=-m[3],edge=Math.abs(fx)>=Math.abs(fy)?(fx>=0?1:0):(fy>=0?3:2);
+  const endScale=rand(.31,.53),end=edgePoint(edge,endScale),dir=Math.hypot(fx,fy)||1;
+  const p1=[x+fx/dir*.18,y+fy/dir*.18],p2=[mix(x,end[0],.60)+rand(-.09,.09),mix(y,end[1],.60)+rand(-.09,.09)];
+  exitBag=shuffled([0,1,2,3].filter(e=>e!==edge));
+  return {kind:'retreat',entry:null,exit:edge,points:[[x,y],p1,p2,end],startScale:scale,peak:Math.max(scale,rand(.93,1.09)),peakAt:.18,endScale,duration:rand(28,34),depthSide:-1,bankSeed:rand(0,TAU),first:true,initialQ:q};
+ }
+ const kind=forced||takeStyle();
+ if(kind==='head-on')return headOnShot();
+ if(kind==='breach')return breachShot();
+ const entry=takeEdge('entry'),exit=takeEdge('exit',entry);let startScale,peak,endScale,peakAt;
+ if(kind==='close'){startScale=rand(.42,.65);peak=rand(1.78,2.06);endScale=rand(.62,.87);peakAt=rand(.43,.57)}
+ else if(kind==='approach'){startScale=rand(.18,.30);peak=rand(1.50,1.98);endScale=rand(.65,.89);peakAt=rand(.55,.68)}
+ else if(kind==='retreat'){startScale=rand(.78,1.02);peak=rand(1.02,1.28);endScale=rand(.16,.31);peakAt=rand(.26,.39)}
+ else if(kind==='distant'){startScale=rand(.2,.36);peak=rand(.39,.61);endScale=rand(.19,.33);peakAt=rand(.40,.65)}
+ else{startScale=rand(.49,.69);peak=rand(.83,1.23);endScale=rand(.43,.72);peakAt=rand(.38,.63)}
+ const p0=edgePoint(entry,startScale),p3=edgePoint(exit,endScale);
+ let p1=[rand(.28,.72),rand(.27,.70)],p2=[rand(.29,.71),rand(.26,.70)];
+ // Keep axial travel coherent across opposite edges, but curve across adjacent ones.
+ if(entry<2&&exit<2){p1[0]=entry===0?.30:.70;p2[0]=entry===0?.70:.30}
+ if(entry>=2&&exit>=2){p1[1]=entry===2?.30:.70;p2[1]=entry===2?.70:.30}
+ return {kind,entry,exit,points:[p0,p1,p2,p3],startScale,peak,endScale,peakAt,duration:rand(54,68),depthSide:kind==='approach'?1:kind==='retreat'?-1:R()<.5?-1:1,bankSeed:rand(0,TAU)};
+}
+// Build a time map along the curve. Screen motion and camera zoom both consume
+// time; give especially large, near-camera whales more time to glide.
+// The map is sampled once per passage, not per particle or animation frame.
+const PACE_STEPS=192;
+function paceShot(s){
+ if(s.kind==='breach')return s; // Time is the ballistic parameter, not an eased camera curve.
+ const times=new Float64Array(PACE_STEPS+1);
+ for(let i=0;i<PACE_STEPS;i++){
+  const u=(i+.5)/PACE_STEPS,pose=scenePose(s,u);
+  let travel=0,zoomTime=0;
+  if(s.kind==='head-on'){
+   // Soft approach: a slow exponential-looking growth from actual pinhole
+   // geometry. Slow the near section, but do not linger with the tail clipped.
+   const d=pose.d;
+   zoomTime=d>3.2?Math.abs(pose.rate)/.080:0;
+   const p0=scenePose(s,i/PACE_STEPS).pos,p1=scenePose(s,(i+1)/PACE_STEPS).pos;
+   // Regulate the speed of the visible wave, without slowing the last
+   // off-screen pass through the camera.
+   travel=d>4.5?Math.hypot(p1[0]-p0[0],p1[1]-p0[1])*PACE_STEPS/.040:0;
+  }else{
+   const p=pose.pos,d=tangent2(s.points,u),scale=pose.scale;
+   const outside=Math.max(0,-p[0],p[0]-1,-p[1],p[1]-1),inView=1-smooth01(outside/(.17+.25*scale));
+   const near=smooth01((scale-.8)/1.3),limit=mix(.087,mix(.038,.024,near),inView);
+   travel=Math.hypot(d[0],d[1])/limit;
+   zoomTime=Math.abs(pose.rate)/mix(.17,.078,inView);
+  }
+  const startEase=s.first?1+.65*Math.exp(-u*12):1;
+  const rollTime=s.kind==='breach'?(32+21*S(PI*u)**2):0;
+  // Slow down before tight spatial turns so the head can lead the body,
+  // rather than sliding sideways while a capped rotation catches up.
+  const a=shotOrientation(s,i/PACE_STEPS),b=shotOrientation(s,(i+1)/PACE_STEPS);
+  const angle=2*Math.acos(clamp(Math.abs(a.reduce((sum,x,j)=>sum+x*b[j],0)),0,1))*PACE_STEPS;
+  const turnLimit=s.kind==='breach'?.30:mix(.24,.145,smooth01((pose.scale-.9)/1.3));
+  const turnTime=angle/turnLimit;
+  times[i+1]=times[i]+Math.max(s.duration,travel,zoomTime,rollTime,turnTime)*startEase/PACE_STEPS;
+ }
+ s.duration=times[PACE_STEPS];s.pace=times;return s;
+}
+function shotProgress(s,elapsed){
+ const times=s.pace;if(!times)return clamp(elapsed/s.duration,0,1);
+ if(elapsed<=0)return 0;if(elapsed>=s.duration)return 1;
+ let lo=0,hi=PACE_STEPS;while(hi-lo>1){const mid=(lo+hi)>>1;if(times[mid]<=elapsed)lo=mid;else hi=mid}
+ return (lo+(elapsed-times[lo])/(times[hi]-times[lo]))/PACE_STEPS;
+}
+function seaSurface(x){return .765+.014*S(x*TAU*2.1+orbitTime*.58)+.006*S(x*TAU*5-orbitTime*.77)}
+function sprayStars(x,y,power=1){
+ if(x<-.08||x>1.08)return;
+ seaRipples.push({x,y,life:4.7,max:4.7,power});if(seaRipples.length>6)seaRipples.shift();
+ const n=gl?250:155;for(let i=0;i<n;i++){
+  const a=rand(-PI*.96,-PI*.04),v=rand(.045,.26)*power;
+  seaSpray.push({x:x+normal()*.05,y:y+normal()*.013,vx:C(a)*v*H/W,vy:S(a)*v,life:rand(1.7,4.3),max:4.3,size:rand(1.5,6.8),col:i%9===0?3:i%3})
+ }if(seaSpray.length>650)seaSpray.splice(0,seaSpray.length-650)
+}
+function beginCinema(){
+ entryBag=shuffled([0,1,2,3]);exitBag=[];styleBag=shuffled(cineStyles.filter(k=>k!=='head-on'&&k!=='breach'));seaSpray=[];starWake=[];seaRipples=[];
+ // Let the user see the new direct approach early, then the star breach,
+ // followed by a fresh shuffled deck indefinitely, with all four edges.
+ styleBag.push('breach','head-on');
+ const shot=paceShot(makeShot(true)),pose=scenePose(shot,0);
+ cine={shot,elapsed:0,gap:0,q:manualWhaleQ(),world:pose.world,pos:pose.pos,scale:pose.scale,depth:pose.d,visible:true,seaAlpha:0,previousY:null,previousContacts:null,passCount:0,age:0,swimPhase:orbitTime*1.27+.18*S(orbitTime*.41),finPhase:orbitTime*.95+.16*S(orbitTime*.32),opacity:1,strokeForce:1,wakeClock:0,dt:0};
+}
+function updateCinema(dt){
+ if(!cine)beginCinema();const c=cine;
+ if(!auto)dt=0;c.dt=dt;
+ c.age+=dt;
+ const blend=smooth01(c.age/4.5),breaching=c.shot.kind==='breach';
+ // Long, gentle power strokes alternating with relaxed gliding. A very
+ // small modulation in forward speed links the locomotion to the flukes.
+ const air=breaching?smooth01((.79-(c.pos?.[1]??1))/.26):0;
+ c.swimPhase+=dt*mix(1.27,breaching?mix(.87,.27,air):.52,blend);
+ c.finPhase+=dt*mix(.95,breaching?mix(.60,.22,air):.42,blend);
+ const thrust=.5+.5*S(c.swimPhase-1.65);
+ c.strokeForce=mix(c.strokeForce,breaching?mix(1.08+.18*thrust,.32+.13*thrust,air):.86+.19*thrust,1-Math.exp(-dt*.9));
+ for(let i=seaRipples.length-1;i>=0;i--){seaRipples[i].life-=dt;if(seaRipples[i].life<=0)seaRipples.splice(i,1)}
+ for(let i=seaSpray.length-1;i>=0;i--){const p=seaSpray[i];p.life-=dt;if(p.life<=0){seaSpray.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=.052*dt;p.vx*=Math.exp(-.21*dt)}
+ for(let i=starWake.length-1;i>=0;i--){const p=starWake[i];p.life-=dt;if(p.life<=0){starWake.splice(i,1);continue}p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;}
+ c.elapsed+=dt*(breaching?1:.96+.075*thrust);let s=c.shot;
+ if(c.elapsed>s.duration){
+  c.visible=false;c.seaAlpha=0;
+  if(c.elapsed<s.duration+c.gap)return;
+  c.shot=s=paceShot(makeShot());c.elapsed=0;c.gap=rand(.65,1.3);c.passCount++;c.previousY=null;c.previousContacts=null;
+  c.q=shotOrientation(s,0,scenePose(s,0));
+ }
+ const u=shotProgress(s,c.elapsed),pose=scenePose(s,u),{pos,scale,world,d}=pose,target=shotOrientation(s,u,pose);
+ const response=1-Math.exp(-dt*(s.kind==='breach'?1.65:1.35));
+ const angle=2*Math.acos(clamp(Math.abs(c.q.reduce((sum,x,i)=>sum+x*target[i],0)),0,1));
+ const maxTurn=s.kind==='breach'?.46:mix(.30,.18,smooth01((scale-.9)/1.3));
+ c.q=quatSlerp(c.q,target,Math.min(response,maxTurn*dt/Math.max(.000001,angle)));if(s.first&&u<.045)c.q=quatSlerp(s.initialQ,c.q,smooth01(u/.045));
+ c.pos=pos;c.world=world;c.depth=d;c.scale=scale;c.matrix=quatMatrix(c.q);
+ // Fade an approaching silhouette from distant dark space; real distance,
+ // not an arbitrary 2-D size animation, creates its final expansion.
+ c.opacity=s.kind==='head-on'?clamp(.025+1.015*smooth01((u-.018)/.59),.025,1.04):clamp(Math.pow(scale,.57),.32,1.04);
+ const pad=edgeMargin(scale)+35;
+ c.visible=s.kind==='head-on'?d>-4.1:(d>NEAR_PLANE&&pos[0]*W>-pad&&pos[0]*W<W+pad&&pos[1]*H>-pad&&pos[1]*H<H+pad);
+ c.seaAlpha=s.kind==='breach'?smooth01(u/.075)*smooth01((1-u)/.095):0;
+ if(s.kind==='breach'){
+  // Splash follows the nose and flukes across the star-water surface,
+  // rather than erupting at the centre of an airborne whale.
+  const F=focalLength(),m=c.matrix,contacts=[2.18,-2.57].map(a=>{
+   const dd=-world[2]-m[6]*a;
+   return [.5+(world[0]+m[0]*a)*F/(dd*W),.5-(world[1]+m[3]*a)*F/(dd*H)];
+  });
+  if(c.previousContacts)contacts.forEach((p,i)=>{
+   const prev=c.previousContacts[i],surf=seaSurface(p[0]),up=prev[1]>=surf&&p[1]<surf,down=prev[1]<=surf&&p[1]>surf;
+   if(up||down)sprayStars(p[0],surf,i===0?(up?1.02:1.42):(up?.62:.90));
+  });
+  c.previousContacts=contacts;
+ }
+ c.previousY=pos[1];const route=(s.entry===null?'center':s.entry)+'-'+s.exit;if(app.dataset.whalePass!==s.kind)app.dataset.whalePass=s.kind;if(app.dataset.whaleRoute!==route)app.dataset.whaleRoute=route;
+}
+function drawStarSea(){
+ const a=cine?.seaAlpha||0;
+ if(a>.015){
+  const colors=PAL[5],n=gl?seaStars.length:850;
+  for(let i=0;i<n;i++){
+   const p=seaStars[i],wave=.018*S(p.x*TAU*2.1+orbitTime*.58+p.z*3.6)+.007*S(p.x*TAU*5-orbitTime*.77);
+   const y=.765+wave+(p.z-.27)*.24+p.j*.018,x=((p.x+orbitTime*.012*(.35+p.z))%1+1)%1,tw=.5+.5*S(t*1.5+p.phase);
+   const crest=Math.exp(-Math.pow((y-seaSurface(x))/.036,2)),intensity=a*(.43+.48*tw)*(1-p.z*.42)*(.88+crest*.92);
+   add(x*W,y*H,p.size*(.8+.7*p.z)*radiance,colors[p.c],intensity);
+   if(i%19===0)add(x*W,y*H,p.size*4.1,colors[p.c],intensity*.10,true)
+  }
+ }
+ for(const r of seaRipples){
+  const f=r.life/r.max,age=1-f,rx=(.014+.19*age)*r.power,ry=(.008+.045*age)*r.power;
+  for(let i=0;i<84;i++){
+   const theta=i/84*TAU,xx=r.x+C(theta)*rx,yy=r.y+S(theta)*ry;
+   add(xx*W,yy*H,1.4+1.2*(i%7===0),PAL[5][i%7===0?3:0],f*f*.60);
+  }
+ }
+ for(const p of seaSpray){const f=clamp(p.life/p.max,0,1),col=PAL[5][p.col];add(p.x*W,p.y*H,p.size*(.7+f*.6),col,f*.95);if(p.size>5.5)add(p.x*W,p.y*H,p.size*2.6,col,f*.19)}
+}
+function setWhaleView(view){
+ if(mode!==5||whaleView===view)return;
+ whaleView=view;auto=true;pointers.clear();pointer=null;startPoint=null;
+ if(view==='free')beginCinema();else{cine=null;seaSpray=[];starWake=[];seaRipples=[];delete app.dataset.whalePass;delete app.dataset.whaleRoute}
+ app.classList.toggle('free-swim',view==='free');app.dataset.whaleView=view;
+ $('instruction').textContent=view==='free'?'A quiet voyage through the stars.':'Drag to orbit. Tap to scatter stardust.';
+ renderContext();
+}
+
 // Precompute axial movement on a finely sampled spine. All surface and internal
 // particles use the same deformation and camera. A point never detaches at a
 // joint, even when the whale turns or flicks its tail.
-const swimLUT=new Float32Array(513*4);
+const swimLUT=new Float32Array(513*4),swimTwist=new Float32Array(513*2);
+const spinePose={sb:0,cb:1,st:0,ct:1};
 const frame={};
 function prepareWhale(){
- const clock=orbitTime,phase=clock*1.27+.18*S(clock*.41),amp=.46*(.86+.14*S(clock*.37));
+ const clock=orbitTime,cinematic=whaleView==='free'&&cine!==null;
+ const phase=cinematic?cine.swimPhase:clock*1.27+.18*S(clock*.41),amp=.46*(.86+.14*S(clock*.37)),blend=cinematic?smooth01(cine.age/3.5):0;
+ const breathing=.91+.09*S(phase*.28),broad=.80*breathing*(cinematic?cine.strokeForce:1);
  for(let i=0;i<=512;i++){
-  const x=-3.3+i*6/512,f=clamp((.38-x)/2.82,0,1),w=phase-f*1.34,slope=-amp/2.82*(2*f*S(w)-1.34*f*f*C(w)),bend=Math.atan(slope),k=i*4;
-  swimLUT[k]=amp*f*f*S(w);swimLUT[k+1]=S(bend)*.85;swimLUT[k+2]=C(bend);swimLUT[k+3]=.32*S(phase-1.95);
+  const x=-3.3+i*6/512,f=clamp((.38-x)/2.82,0,1),w=phase-f*1.34,k=i*4;
+  let dis=amp*f*f*S(w),slope=-amp/2.82*(2*f*S(w)-1.34*f*f*C(w)),pitch=.32*S(phase-1.95),twist=0;
+  if(cinematic){
+   // A continuous cetacean spine wave, very small at the rostrum,
+   // progressively broader through the ribs and peduncle. Up/down thrust
+   // is dominant; the tiny longitudinal twist adds softness, not a fishlike wag.
+   const u=clamp((2.6-x)/5.9,0,1),env=.045+broad*Math.pow(u,1.72),lag=phase-2.25*u;
+   const wide=env*S(lag),wideSlope=-(broad*1.72*Math.pow(u,.72)*S(lag)-2.25*env*C(lag))/5.9;
+   dis=mix(dis,wide,blend);slope=mix(slope,wideSlope,blend);
+   pitch=mix(pitch,.20*S(phase-2.75),blend);twist=blend*(.018+.075*u)*S(phase*.78-u*1.7);
+  }
+  const bend=Math.atan(slope);
+  swimLUT[k]=dis;swimLUT[k+1]=S(bend)*.85;swimLUT[k+2]=C(bend);swimLUT[k+3]=pitch;swimTwist[i*2]=S(twist);swimTwist[i*2+1]=C(twist);
  }
- const bank=.041*S(clock*.31),pitch=.039*S(phase+.70),angle=ry+S(spin*2)*.32;
- Object.assign(frame,{sb:S(bank),cb:C(bank),sp:S(pitch),cp:C(pitch),cy:C(angle),sy:S(angle),cx:C(rx),sx:S(rx),dx:.10*S(clock*.32),dy:.049*S(phase+.35)+.035*S(clock*.21),finPhase:clock*.95+.16*S(clock*.32),scale:whaleZoom(),ox:W*.5,oy:H*(immersion?.50:.41)});
+ const bank=cinematic?.028*S(phase*.39):.041*S(clock*.31),pitch=cinematic?.046*S(phase+.70):.039*S(phase+.70),angle=ry+S(spin*2)*.32;
+ Object.assign(frame,{sb:S(bank),cb:C(bank),sp:S(pitch),cp:C(pitch),cy:C(angle),sy:S(angle),cx:C(rx),sx:S(rx),dx:cinematic?.035*S(phase*.38):.10*S(clock*.32),dy:cinematic?.034*S(phase+.35)+.027*S(phase*.34):.049*S(phase+.35)+.035*S(clock*.21),finPhase:cinematic?cine.finPhase:clock*.95+.16*S(clock*.32),scale:cinematic?whaleBaseScale()*cine.scale:whaleZoom(),ox:cinematic?cine.pos[0]*W:W*.5,oy:cinematic?cine.pos[1]*H:H*(immersion?.50:.41),cinematic,matrix:cinematic?cine.matrix:null,distance:cinematic?Math.max(cine.depth,2.9):7,lens:cinematic?focalLength():0,world:cinematic?cine.world:null,axial:cinematic?smooth01((Math.abs(cine.matrix[6])-.70)/.30):0,breach:cinematic&&cine.shot.kind==='breach',opacity:cinematic?cine.opacity:1});
 }
-const qp=new Float32Array(3);
+const qp=new Float32Array(4),projectedWorld=new Float64Array(3);
 function swimProject(x,y,z){
  const o=frame,p=pectoralMotion(x,y,z,o.finPhase);x=p[0];y=p[1];z=p[2];
  const j=clamp((x+3.3)*512/6,0,511.999),i=Math.floor(j)*4,f=j-Math.floor(j);
  const d=mix(swimLUT[i],swimLUT[i+4],f),sb=mix(swimLUT[i+1],swimLUT[i+5],f),cb=mix(swimLUT[i+2],swimLUT[i+6],f);
+ if(o.cinematic){
+  const k=i/2,st=mix(swimTwist[k],swimTwist[k+2],f),ct=mix(swimTwist[k+1],swimTwist[k+3],f),yy=(y+.07)*ct-z*st;
+  z=(y+.07)*st+z*ct;y=yy-.07;
+  spinePose.sb=sb;spinePose.cb=cb;spinePose.st=st;spinePose.ct=ct;
+ }
  x-=(y+.07)*sb;y=d+(y+.07)*cb-.07;
  const tw=clamp((-x-1.86)/.58,0,1),tailPitch=swimLUT[i+3]*tw,tx=x+2.42;
  x=-2.42+tx*C(tailPitch);y+=tx*S(tailPitch);
  let yy=y*o.cb-z*o.sb;z=y*o.sb+z*o.cb;y=yy;let xx=x*o.cp-y*o.sp;y=y*o.cp+x*o.sp+o.dy;x=xx+o.dx;
- xx=x*o.cy+z*o.sy;let zz=z*o.cy-x*o.sy;yy=y*o.cx-zz*o.sx;zz=y*o.sx+zz*o.cx;const perspective=7/(7-zz);
- qp[0]=o.ox+xx*o.scale*perspective;qp[1]=o.oy-yy*o.scale*perspective;qp[2]=perspective;return qp;
+ let zz;if(o.cinematic){const m=o.matrix;xx=m[0]*x+m[1]*y+m[2]*z;yy=m[3]*x+m[4]*y+m[5]*z;zz=m[6]*x+m[7]*y+m[8]*z}else{xx=x*o.cy+z*o.sy;zz=z*o.cy-x*o.sy;yy=y*o.cx-zz*o.sx;zz=y*o.sx+zz*o.cx}if(o.cinematic){
+  const wx=o.world[0]+xx,wy=o.world[1]+yy,wz=o.world[2]+zz,dist=-wz;
+  projectedWorld[0]=wx;projectedWorld[1]=wy;projectedWorld[2]=wz;
+  if(dist<=NEAR_PLANE){qp[0]=qp[1]=-1e8;qp[2]=0;qp[3]=0;return qp;}
+  const perspective=o.lens/dist;
+  qp[0]=W*.5+wx*perspective;qp[1]=H*.5-wy*perspective;
+  // Clamp only the sparkle footprint, not geometric projection. Gradually
+  // fade each individual point before it crosses the lens.
+  qp[2]=clamp(o.distance/dist,.12,2.3);qp[3]=smooth01((dist-NEAR_PLANE)/.72);
+  if(o.breach){
+   const water=seaSurface(qp[0]/W),submerged=smooth01((qp[1]/H-water+.012)/.13);
+   qp[3]*=1-.97*submerged;
+  }
+  return qp;
+ }
+ const perspective=o.distance/(o.distance-zz);
+ qp[0]=o.ox+xx*o.scale*perspective;qp[1]=o.oy-yy*o.scale*perspective;qp[2]=perspective;qp[3]=1;return qp;
 }
-function whaleZoom(){return Math.min(W*(W<H?.137:.157),H*(immersion?.205:.18))*zoom;}
+function whaleZoom(){return whaleBaseScale()*zoom;}
 // The fog, filigree, and free dust share the same deformation, so joints
 // do not tear or leave old lines behind as fins flex.
 function whaleProject(p){return swimProject(p[0],p[1],p[2])}
@@ -155,55 +469,81 @@ function swimFront(nx,ny,nz){
  const f=finOrientation,o=frame;
  if(f.active){const localZ=nz*f.s,yy=ny*f.cb+localZ*f.sb,zz=-ny*f.sb+localZ*f.cb;
   const xx=nx*f.cs+zz*f.ss;nz=(-nx*f.ss+zz*f.cs)*f.s;nx=xx;ny=yy}
+ if(o.cinematic){
+  const p=spinePose,yy=ny*p.ct-nz*p.st; nz=ny*p.st+nz*p.ct;ny=yy;
+  const xx=nx*p.cb-ny*p.sb;ny=nx*p.sb+ny*p.cb;nx=xx;
+  const m=o.matrix,wx=m[0]*nx+m[1]*ny+m[2]*nz,wy=m[3]*nx+m[4]*ny+m[5]*nz,wz=m[6]*nx+m[7]*ny+m[8]*nz;
+  const px=projectedWorld[0],py=projectedWorld[1],pz=projectedWorld[2],d=Math.hypot(px,py,pz)||1;
+  return -(wx*px+wy*py+wz*pz)/d;
+ }
  return (nz*o.cy-nx*o.sy)*o.cx+ny*o.sx;
+}
+function emitStarWake(){
+ const c=cine;if(!c||!c.dt||!c.visible||c.shot.kind==='breach')return;
+ c.wakeClock+=c.dt;if(c.wakeClock<.19)return;c.wakeClock%=.19;
+ const q=swimProject(-2.60,-.015,rand(-.24,.24));
+ if(q[3]<=.01||q[0]<-45||q[0]>W+45||q[1]<-45||q[1]>H+45)return;
+ for(let i=0;i<3;i++){
+  const life=rand(5.0,9.5);
+  starWake.push({x:projectedWorld[0]+normal()*.12,y:projectedWorld[1]+normal()*.12,z:projectedWorld[2]+normal()*.12,vx:normal()*.018,vy:normal()*.018,vz:normal()*.016,life,max:life,size:rand(1.1,3.3),col:i===0?3:i%3});
+ }
+ if(starWake.length>240)starWake.splice(0,starWake.length-240);
+}
+function drawStarWake(){
+ const F=focalLength();
+ for(const p of starWake){
+  const d=-p.z;if(d<=NEAR_PLANE)continue;
+  const f=p.life/p.max,a=.45*f*f*smooth01((d-NEAR_PLANE)/.72),scale=F/d;
+  add(W*.5+p.x*scale,H*.5-p.y*scale,p.size*clamp(Math.sqrt(scale/120),.46,1.8),PAL[5][p.col],a);
+ }
 }
 function drawWhaleMist(){
  loadSkin();prepareWhale();
  const last=(skinCount+volumeCount)*10,step=quality==='lite'?4:quality==='balanced'?2:1;
- const portrait=W<H,density=portrait?.55:1;
+ const portrait=W<H,density=(portrait?.55:1)*frame.opacity*mix(1,.24,frame.axial);
  for(let j=skinCount*10;j<last;j+=10*step){
   let q=swimProject(skin[j],skin[j+1],skin[j+2]),v=skin[j+8],ph=skinPhase[j/10],tw=.75+.25*S(t*.7+ph),col=fogColors[Math.min(5,Math.floor(v*6))];
   // Large, faint, non-flaring splats give the whale an inner, cloudy volume.
   let size=clamp(frame.scale*(.22+.29*(.5+.5*S(ph)))*q[2],9,100);
-  add(q[0],q[1],size,col,(.035+.026*tw)*Math.sqrt(radiance)*density*(quality==='lite'?1.15:1),true);
+  add(q[0],q[1],size,col,(.035+.026*tw)*Math.sqrt(radiance)*density*(quality==='lite'?1.15:1)*q[3],true);
  }
  const stride=quality==='lite'?38:quality==='balanced'?22:16;
  for(let i=0;i<skinCount;i+=stride){
   const j=i*10,x=skin[j],y=skin[j+1],z=skin[j+2],v=skin[j+8],q=swimProject(x,y,z),front=swimFront(skin[j+3],skin[j+4],skin[j+5]);
   const fin=clamp((Math.abs(z)-.42)/.52,0,1),rim=Math.pow(1-Math.abs(clamp(front,-1,1)),1.6),col=fogColors[Math.min(5,Math.floor(v*6))];
   let size=clamp(frame.scale*(.095+.075*(.5+.5*S(skinPhase[i]))+.095*fin)*q[2],6,58);
-  add(q[0],q[1],size,col,(.024+.118*fin+.025*rim)*density*Math.sqrt(radiance),true);
+  add(q[0],q[1],size,col,(.024+.118*fin+.025*rim)*density*Math.sqrt(radiance)*q[3],true);
  }
 }
 function drawWhaleParticles(){
- const o=frame,n=Math.floor((gl?({lite:12000,balanced:25400,high:33000})[quality]:({lite:5800,balanced:13800,high:18500})[quality])*(W<H?.78:1));
- const light=Math.sqrt(radiance),twClock=t*1.34,unit=clamp(Math.sqrt(o.scale/115),.59,1.8),density=W<H?.76:1;
+ const o=frame,n=Math.floor((gl?({lite:12000,balanced:25400,high:33000})[quality]:({lite:5800,balanced:13800,high:18500})[quality])*(W<H?.78:1)*(o.cinematic?clamp(.52+.48*cine.scale,.56,1):1));
+ const light=Math.sqrt(radiance),twClock=t*1.34,unit=clamp(Math.sqrt(o.scale/115),o.cinematic?.34:.59,1.8),density=(W<H?.76:1)*o.opacity*mix(1,.46,o.axial);
  for(let i=0;i<n;i++){
   const j=i*10,x=skin[j],y=skin[j+1],z=skin[j+2],nx=skin[j+3],ny=skin[j+4],nz=skin[j+5],blue=skin[j+6],gold=skin[j+7],neb=skin[j+8],fil=skin[j+9]===1,ph=skinPhase[i];
-  const q=swimProject(x,y,z),front=swimFront(nx,ny,nz),edge=Math.pow(1-Math.abs(clamp(front,-1,1)),2.4),face=front>0?1:.49;
+  const q=swimProject(x,y,z);if(q[3]<.006||q[0]<-60||q[0]>W+60||q[1]<-60||q[1]>H+60)continue;const front=swimFront(nx,ny,nz),edge=Math.pow(1-Math.abs(clamp(front,-1,1)),2.4),face=front>0?1:mix(.49,.22,o.axial);
   const tw=.5+.5*S(twClock*(.82+(i%9)*.071)+ph),spark=tw*tw*tw,patch=.70+.30*S(x*3.2+y*5.8+z*2.5+t*.3);
   const band=fil?Math.max(blue,gold):0;
   const hue=fil&&gold>Math.max(.33,blue*.70)?7+(i%5===0?1:0):fil&&blue>.30?2+(i%3):neb>.73?(i%6===0?6:5):neb>.30?2+(i%2):i%2;
   let col=skinColors[hue];if(i%107===0)col=skinColors[4];
   // Dense rim comes from grazing-angle stardust, never from an outline.
-  const fin=clamp((Math.abs(z)-.44)/.50,0,1),rim=.22+.78*edge,alpha=clamp((.08+.13*face+.20*rim+.57*band+.35*fin)*(.56+.61*spark)*(.65+.35*patch)*light*density*(1+energy*.25),.025,.97);
+  const fin=clamp((Math.abs(z)-.44)/.50,0,1),rim=.22+.78*edge,alpha=clamp((.08+.13*face+.20*rim+.57*band+.35*fin)*(.56+.61*spark)*(.65+.35*patch)*light*density*(1+energy*.25),o.cinematic?.025*o.opacity*mix(1,.38,o.axial):.025,.97);
   let size=(fil?1.65:1.50)+.45*edge+1.0*band+spark*.6+fin*.34;
   const jewel=i%101===0||i%37===0&&fil&&gold>.40;
   if(jewel)size+=2.0+3.0*spark;
-  add(q[0],q[1],size*unit*q[2]*light,col,alpha,false,true);
+  add(q[0],q[1],size*unit*q[2]*light,col,alpha*q[3]*mix(1,.57+.43*smooth01(((o.matrix&&o.matrix[6]<0?-x:x)+1.8)/3.6),o.axial),false,true);
   // A handful of pinprick stars flare momentarily within the hologram.
-  if(i%127===0&&spark>.38){add(q[0],q[1],(8+spark*10)*unit,skinColors[4],(.14+.26*spark)*face*light);}
+  if(i%127===0&&spark>.38){add(q[0],q[1],(8+spark*10)*unit,skinColors[4],(.14+.26*spark)*face*light*q[3]*mix(1,.30,o.axial)*o.opacity);}
  }
 }
 const whaleGlints=Array.from({length:620},(_,i)=>{let p=whale(),a=rand(0,TAU),r=rand(.09,.78);return {p:[p[0]+C(a)*r,p[1]+S(a)*r,p[2]+normal()*.33],a,phase:rand(0,TAU),s:i<24?rand(6,12):rand(1.2,3.2),c:i%7===0?3:i%3}});
 function drawWhaleGlints(pal){
  // A diffuse wake of stars, with no hard orbit lines.
- for(let k=0;k<4;k++)for(let i=0;i<85;i++){let v=i/84,a=v*TAU*.87+orbitTime*.23+k*1.57,rr=.12+v*.75,point=[-2.4-v*1.36,rr*S(a)*.71,rr*C(a)],q=whaleProject(point);add(q[0],q[1],1.2+1.2*(1-v),pal[k===2?3:0],(.16+.14*S(i*.83+t))*Math.pow(1-v,.7));}
+ for(let k=0;k<4;k++)for(let i=0;i<85;i++){let v=i/84,a=v*TAU*.87+orbitTime*.23+k*1.57,rr=.12+v*.75,point=[-2.4-v*1.36,rr*S(a)*.71,rr*C(a)],q=whaleProject(point);add(q[0],q[1],1.2+1.2*(1-v),pal[k===2?3:0],(.16+.14*S(i*.83+t))*Math.pow(1-v,.7)*frame.opacity*q[3]);}
  for(const s of whaleGlints){let p=s.p,q=whaleProject([p[0]+.075*S(t*.75+s.phase),p[1]+.087*C(t*.6+s.phase),p[2]+.05*S(t*.9+s.phase)]),tw=Math.pow(.5+.5*S(t*1.35+s.phase),3);
- add(q[0],q[1],s.s*(.75+.45*tw)*q[2]*radiance,pal[s.c],(.13+.66*tw)*radiance)}
+ add(q[0],q[1],s.s*(.75+.45*tw)*q[2]*radiance,pal[s.c],(.13+.66*tw)*radiance*frame.opacity*q[3])}
  // Two tiny, understated eye stars on the visible side, not drawn ellipses.
- for(const s of [-1,1]){const visible=s*frame.cx*frame.cy;if(visible<.20)continue;const q=swimProject(1.38,.245,s*.40),size=clamp(frame.scale*.036,3,8);
-  add(q[0],q[1],size*1.7,skinColors[2],.19*visible);add(q[0],q[1],size,skinColors[7],.93*visible)}
+ for(const s of [-1,1]){const visible=s*(frame.cinematic?frame.matrix[8]:frame.cx*frame.cy);if(visible<.20)continue;const q=swimProject(1.38,.245,s*.40),size=clamp(frame.scale*.036,3,8);
+  add(q[0],q[1],size*1.7,skinColors[2],.19*visible*q[3]*frame.opacity);add(q[0],q[1],size,skinColors[7],.93*visible*q[3]*frame.opacity)}
 }
 app.dataset.whaleRenderer=gl?'webgl-particles':'canvas-particles';
 
@@ -250,7 +590,7 @@ function retarget(){for(let i=0;i<dots.length;i++){let d=dots[i],q=target(mode,i
 function makeBackground(){stars.length=0;floor.length=0;const n=gl?1400:700;for(let i=0;i<n;i++)stars.push({x:R(),y:R(),p:R()*TAU,s:R()<.065?rand(7,14):rand(1.5,3.8),a:rand(.18,.76),c:R()<.65?0:2});for(let i=0;i<(gl?2800:1100);i++){let q=disk(5);floor.push({x:q[0],z:q[1],y:-2.4+normal()*.11,phase:R()*TAU,s:rand(1.5,4.2),a:rand(.14,.65),c:Math.floor(R()*4)})}}
 function makeNodes(){nodes=[];linked=[];for(let i=0;i<16;i++){let a=i*2.39996,r=rand(.65,2.25);nodes.push({x:C(a)*r,y:S(a)*r*.58,z:rand(-.9,.9),p:0})}}
 function project(x,y,z){const angle=ry+(mode===0||mode===3||mode===5||mode===6?S(spin*2)*.32:spin),cy=C(angle),sy=S(angle),cx=C(rx),sx=S(rx),xx=x*cy+z*sy,zz=z*cy-x*sy,yy=y*cx-zz*sx,zzz=y*sx+zz*cx, f=7/(7-zzz);const scale=mode===5?whaleZoom():Math.min(W*.17,H*(immersion?.19:.156))*zoom;return [W*.5+xx*scale*f,H*(immersion?.50:.41)-yy*scale*f,f]}
-function resize(){W=app.clientWidth||innerWidth;H=app.clientHeight||innerHeight;dpr=Math.min(devicePixelRatio||1,quality==='lite'?1:quality==='high'?1.7:1.25);renderCanvas.width=Math.round(W*dpr);renderCanvas.height=Math.round(H*dpr);if(ctx)ctx.setTransform(dpr,0,0,dpr,0,0);trace.width=Math.round(W*dpr);trace.height=Math.round(H*dpr);pen.setTransform(dpr,0,0,dpr,0,0)}
+function resize(){const w=app.clientWidth||innerWidth,h=app.clientHeight||innerHeight;if(w!==W||h!==H)starWake=[];W=w;H=h;dpr=Math.min(devicePixelRatio||1,quality==='lite'?1:quality==='high'?1.7:1.25);renderCanvas.width=Math.round(W*dpr);renderCanvas.height=Math.round(H*dpr);if(ctx)ctx.setTransform(dpr,0,0,dpr,0,0);trace.width=Math.round(W*dpr);trace.height=Math.round(H*dpr);pen.setTransform(dpr,0,0,dpr,0,0)}
 function message(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,1900)}
 function setAccent(color){accent=hex(color);accentMix=1}
 function burst(x=W/2,y=H*.41,col=palettes[mode][0],power=1){const rgb=hex(col);for(let j=0;j<(gl?260:140)*power;j++){let a=R()*TAU,v=rand(24,280)*power;sparks.push({x,y,vx:C(a)*v,vy:S(a)*v,r:rand(2,7),life:rand(.5,1.8),max:1.8,c:rgb})}if(sparks.length>1250)sparks.splice(0,sparks.length-1250);energy=1}
@@ -260,13 +600,13 @@ function feed(){burst(W/2,H*(immersion?.5:.41),'#eeb66a',.65);energy=1.5;message
 function chooseElement(i){element=i;setAccent(elements[i][1]);burst(W/2,H*(immersion?.5:.41),elements[i][1],1.1);renderContext();message(elements[i][0]);chime(440+i*75)}
 function awaken(){setAccent(aura[orbHue]);burst(W/2,H*(immersion?.5:.41),aura[orbHue],1.1);message('Aether awakened');chime(490)}
 function openPortal(i){realm=i===undefined?(opened?(realm+1)%4:0):i;opened=true;setAccent(realms[realm][1]);burst(W/2,H*(immersion?.5:.41),realms[realm][1]);message(realms[realm][0]);renderContext();chime(340)}
-function switchMode(n,quiet=false){mode=expanded.includes(n)?n:0;zoomTo=1;rxTo=mode===5?.58:0;ryTo=mode===5?-.27:0;spin=0;app.classList.toggle('whale-realm',mode===5);energy=.45;accent=null;accentMix=0;if(mode===7)setAccent(elements[element][1]);opened=false;page=0;turn=0;linked=[];retarget();makeNodes();$('heading').textContent=modes[mode].name;$('instruction').textContent=modes[mode].instruction;app.style.setProperty('--aura',wash[mode]);document.querySelectorAll('[data-mode]').forEach(b=>{let yes=+b.dataset.mode===mode;b.classList.toggle('selected',yes);b.setAttribute('aria-pressed',String(yes))});renderContext();if(!quiet){message(modes[mode].name);chime(260+mode*70)}}
-function contextButton(label,fn,selected=false){for(let id of ['context','menuContext']){let b=document.createElement('button');b.textContent=label;b.onclick=()=>{fn();if(id==='menuContext')menu(false)};if(selected)b.classList.add('selected');$(id).appendChild(b)}}
-function renderContext(){ $('rotate').textContent=auto?'Pause ambient rotation':'Resume ambient rotation';$('context').replaceChildren();$('menuContext').replaceChildren();if(mode===0)spells.forEach((s,i)=>contextButton(s[1],()=>cast(i)));if(mode===5)contextButton('Release stardust',()=>whaleSpark());if(mode===6)contextButton('Feed energy',feed);if(mode===7)elements.forEach((e,i)=>contextButton(e[0],()=>chooseElement(i),i===element));if(mode===2){contextButton('Awaken',awaken);contextButton('Change aura',()=>{orbHue=(orbHue+1)%4;awaken()})}if(mode===3){realms.forEach((r,i)=>contextButton(r[0],()=>openPortal(i),opened&&realm===i));if(opened)contextButton('Close portal',()=>{opened=false;accentMix=0;renderContext()})}if(mode===4){contextButton('Clear constellation',()=>{linked=[];message('Constellation cleared')});contextButton(auto?'Pause orbit':'Resume orbit',()=>{auto=!auto;renderContext()})}}
+function switchMode(n,quiet=false){whaleView='interactive';cine=null;seaSpray=[];starWake=[];seaRipples=[];app.classList.remove('free-swim');app.dataset.whaleView='interactive';delete app.dataset.whalePass;delete app.dataset.whaleRoute;mode=expanded.includes(n)?n:0;zoomTo=1;rxTo=mode===5?.58:0;ryTo=mode===5?-.27:0;spin=0;app.classList.toggle('whale-realm',mode===5);energy=.45;accent=null;accentMix=0;if(mode===7)setAccent(elements[element][1]);opened=false;page=0;turn=0;linked=[];retarget();makeNodes();$('heading').textContent=modes[mode].name;$('instruction').textContent=modes[mode].instruction;app.style.setProperty('--aura',wash[mode]);document.querySelectorAll('[data-mode]').forEach(b=>{let yes=+b.dataset.mode===mode;b.classList.toggle('selected',yes);b.setAttribute('aria-pressed',String(yes))});renderContext();if(!quiet){message(modes[mode].name);chime(260+mode*70)}}
+function contextButton(label,fn,selected=false,toggle=false){for(let id of ['context','menuContext']){let b=document.createElement('button');b.textContent=label;b.onclick=()=>{fn();if(id==='menuContext')menu(false)};if(selected)b.classList.add('selected');if(toggle)b.setAttribute('aria-pressed',String(selected));$(id).appendChild(b)}}
+function renderContext(){ $('rotate').textContent=mode===5&&whaleView==='free'?(auto?'Pause swim':'Resume swim'):(auto?'Pause ambient rotation':'Resume ambient rotation');$('context').replaceChildren();$('menuContext').replaceChildren();if(mode===0)spells.forEach((s,i)=>contextButton(s[1],()=>cast(i)));if(mode===5){contextButton('Interactive',()=>setWhaleView('interactive'),whaleView==='interactive',true);contextButton('Free Swim',()=>setWhaleView('free'),whaleView==='free',true);if(whaleView==='interactive')contextButton('Release stardust',()=>whaleSpark());else{let b=document.createElement('button');b.textContent=auto?'Pause swim':'Resume swim';b.onclick=()=>{auto=!auto;renderContext()};$('context').appendChild(b)}}if(mode===6)contextButton('Feed energy',feed);if(mode===7)elements.forEach((e,i)=>contextButton(e[0],()=>chooseElement(i),i===element));if(mode===2){contextButton('Awaken',awaken);contextButton('Change aura',()=>{orbHue=(orbHue+1)%4;awaken()})}if(mode===3){realms.forEach((r,i)=>contextButton(r[0],()=>openPortal(i),opened&&realm===i));if(opened)contextButton('Close portal',()=>{opened=false;accentMix=0;renderContext()})}if(mode===4){contextButton('Clear constellation',()=>{linked=[];message('Constellation cleared')});contextButton(auto?'Pause orbit':'Resume orbit',()=>{auto=!auto;renderContext()})}}
 function colorFor(d){return PAL[mode][d.c]}
-function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-prev)/1000||.016,.1);prev=now;t+=dt;if(auto)orbitTime+=dt;energy*=Math.exp(-dt*1.55);turn=Math.max(0,turn-dt*1.2);accentMix=Math.max(mode===3&&opened?.8:mode===7&&accent?1:mode===2&&accent?.44:0,accentMix-dt*.22);morph=Math.min(1,morph+dt*.62);zoom=mix(zoom,zoomTo,.09);rx=mix(rx,rxTo,.075);ry=mix(ry,ryTo,.075);if(auto&&pointers.size===0)spin+=dt*(mode===4?.085:.029);begin();if(mode===5)drawWhaleMist();
+function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-prev)/1000||.016,.1);prev=now;t+=dt;if(auto)orbitTime+=dt;energy*=Math.exp(-dt*1.55);turn=Math.max(0,turn-dt*1.2);accentMix=Math.max(mode===3&&opened?.8:mode===7&&accent?1:mode===2&&accent?.44:0,accentMix-dt*.22);morph=Math.min(1,morph+dt*.62);zoom=mix(zoom,zoomTo,.09);rx=mix(rx,rxTo,.075);ry=mix(ry,ryTo,.075);if(auto&&pointers.size===0)spin+=dt*(mode===4?.085:.029);if(mode===5&&whaleView==='free')updateCinema(dt);begin();if(mode===5&&whaleView==='free'){drawStarSea();drawStarWake();}if(mode===5&&(whaleView==='interactive'||cine?.visible))drawWhaleMist();
  const pal=mode===7?[hex(elements[element][1]),hex(elements[element][1]),[.94,.98,1],hex(elements[element][1])]:PAL[mode], strength=energy*.7, cx=W*.5,cy=H*(immersion?.5:.41);const sparkPal=pal.map(col=>accent&&accentMix>0?[mix(col[0],accent[0],accentMix*.72),mix(col[1],accent[1],accentMix*.72),mix(col[2],accent[2],accentMix*.72)]:col);
- for(let s of stars){let x=(((s.x+S(t*.035+s.p)*.013-(mode===5?orbitTime*.006:0))%1+1)%1)*W,y=((s.y+C(t*.023+s.p)*.014+1)%1)*H;if(mode===6&&Math.hypot(x-cx,y-cy)<Math.min(W*.17,H*(immersion?.19:.156))*zoom*.83)continue;add(x,y,s.s*radiance,pal[s.c],s.a*(.85+.4*S(t*s.s*.26+s.p)))}
+ for(let s of stars){let x=(((s.x+S(t*.035+s.p)*.013-(mode===5?orbitTime*(whaleView==='free'?.0014:.006):0))%1+1)%1)*W,y=((s.y+C(t*.023+s.p)*.014+1)%1)*H;if(mode===6&&Math.hypot(x-cx,y-cy)<Math.min(W*.17,H*(immersion?.19:.156))*zoom*.83)continue;add(x,y,s.s*radiance,pal[s.c],s.a*(.85+.4*S(t*s.s*.26+s.p)))}
  for(let p of floor){if(mode===5)continue;let q=project(p.x,p.y,p.z);if(mode===6&&Math.hypot(q[0]-cx,q[1]-cy)<Math.min(W*.17,H*(immersion?.19:.156))*zoom*.83)continue;add(q[0],q[1],p.s*q[2]*radiance,pal[p.c],p.a*(.85+.35*S(t+p.phase)))}
  const drift=mode===3?.065:mode===2?.075:.034, angle=orbitTime*(mode===3?.33:mode===4?.09:mode===0?.035:0);
  const ca=C(angle),sa=S(angle), touch=pointer&&pointers.size>0?pointer:null;
@@ -283,17 +623,17 @@ function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-prev)/
   let shimmer=.5+.5*S(d.phase+t*d.f*2.4),twinkle=shimmer*shimmer*shimmer;let alpha=d.a*(.78+.55*twinkle)*(0.78+q[2]*.25)*(1+strength*.48)*radiance,size=d.s*q[2]*(1.12+.34*twinkle+strength*.17)*radiance;
   let col=sparkPal[d.c];add(px,py,size,col,alpha);if(mode!==5&&d.s>8&&d.a>.75)add(px,py,size*(1.75+.5*twinkle),col,alpha*(.12+.20*twinkle));
  }
- if(mode===5){drawWhaleParticles();drawWhaleGlints(pal);}
+ if(mode===5&&(whaleView==='interactive'||cine?.visible)){drawWhaleParticles();drawWhaleGlints(pal);if(whaleView==='free')emitStarWake();}
  if(mode===4){for(const n of nodes){let q=project(n.x,n.y,n.z);n.p=q;let selected=linked.includes(n);add(q[0],q[1],selected?20:13,selected?pal[2]:pal[0],.95);add(q[0],q[1],selected?35:24,pal[2],.25)}}
  for(let j=sparks.length-1;j>=0;j--){let s=sparks[j];s.life-=dt;if(s.life<=0){sparks.splice(j,1);continue}s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.99;s.vy*=.99;s.vy-=dt*7;add(s.x,s.y,s.r,s.c,Math.min(1,s.life/s.max)*.86)}
  finish();pen.clearRect(0,0,W,H);if(mode===4&&linked.length>1){pen.beginPath();linked.forEach((n,i)=>i?pen.lineTo(n.p[0],n.p[1]):pen.moveTo(n.p[0],n.p[1]));pen.strokeStyle='#deb8729c';pen.lineWidth=1;pen.shadowColor='#ffc46c';pen.shadowBlur=8;pen.stroke();pen.shadowBlur=0}
 
 }
 let moved=false,pinched=false;
-trace.addEventListener('pointerdown',e=>{trace.setPointerCapture(e.pointerId);pointer={x:e.clientX,y:e.clientY};pointers.set(e.pointerId,pointer);if(pointers.size===1){startPoint=pointer;moved=false;pinched=false}else if(pointers.size===2){let a=[...pointers.values()];pinch=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);pinched=true}});
+trace.addEventListener('pointerdown',e=>{if(mode===5&&whaleView==='free')return;trace.setPointerCapture(e.pointerId);pointer={x:e.clientX,y:e.clientY};pointers.set(e.pointerId,pointer);if(pointers.size===1){startPoint=pointer;moved=false;pinched=false}else if(pointers.size===2){let a=[...pointers.values()];pinch=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);pinched=true}});
 trace.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;let old=pointers.get(e.pointerId),p={x:e.clientX,y:e.clientY};pointer=p;pointers.set(e.pointerId,p);if(pointers.size===2){let a=[...pointers.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);if(pinch>0)zoomTo=clamp(zoomTo*d/pinch,.6,2.1);pinch=d;return}if(pinched)return;let dx=p.x-old.x,dy=p.y-old.y;if(startPoint&&Math.hypot(p.x-startPoint.x,p.y-startPoint.y)>14)moved=true;ryTo+=dx*.007;rxTo=clamp(rxTo+dy*.006,-1.2,1.2)});
 function end(e){if(!pointers.has(e.pointerId))return;pointers.delete(e.pointerId);if(pointers.size)return;pointer=null;if(!pinched&&e.type!=='pointercancel'){if(!moved){if(mode===0)cast(3,e.clientX,e.clientY);if(mode===5)whaleSpark(e.clientX,e.clientY);if(mode===6)feed();if(mode===7)chooseElement(element);if(mode===2)awaken();if(mode===3)openPortal();if(mode===4){let best=null,min=75;for(let n of nodes){if(!n.p||typeof n.p==='number')continue;let d=Math.hypot(n.p[0]-e.clientX,n.p[1]-e.clientY);if(d<min){min=d;best=n}}if(best&&!linked.includes(best)){linked.push(best);burst(best.p[0],best.p[1],palettes[4][2],.35);message(linked.length+' stars linked')}else burst(e.clientX,e.clientY,palettes[4][0],.3)}}}startPoint=null;pinched=false}
-trace.addEventListener('pointerup',end);trace.addEventListener('pointercancel',end);trace.addEventListener('wheel',e=>{e.preventDefault();zoomTo=clamp(zoomTo*Math.exp(-e.deltaY*.001),.6,2.1)},{passive:false});
+trace.addEventListener('pointerup',end);trace.addEventListener('pointercancel',end);trace.addEventListener('wheel',e=>{e.preventDefault();if(mode===5&&whaleView==='free')return;zoomTo=clamp(zoomTo*Math.exp(-e.deltaY*.001),.6,2.1)},{passive:false});
 function chime(f){if(muted)return;try{audioCtx??=new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume();let at=audioCtx.currentTime,n=audioCtx.createBuffer(1,Math.floor(audioCtx.sampleRate*.42),audioCtx.sampleRate),b=n.getChannelData(0);for(let j=0;j<b.length;j++){let t=j/b.length;b[j]=(R()*2-1)*Math.sin(t*PI)*Math.pow(1-t,2)}let src=audioCtx.createBufferSource(),filter=audioCtx.createBiquadFilter(),gain=audioCtx.createGain();src.buffer=n;filter.type='bandpass';filter.frequency.setValueAtTime(f*2,at);filter.frequency.exponentialRampToValueAtTime(f*4,at+.4);gain.gain.value=.22;src.connect(filter);filter.connect(gain);gain.connect(audioCtx.destination);src.start()}catch(_){}}
 function toggleSound(){muted=!muted;$('sound').classList.toggle('active',!muted);$('sound').setAttribute('aria-label',muted?'Enable sound':'Mute sound');$('soundGlyph').textContent=muted?'♫':'♪';$('soundMenu').textContent=muted?'Enable sound':'Mute sound';if(!muted)chime(440);message(muted?'Sound off':'Sound on')}
 function menu(show){$('menuPanel').hidden=!show;$('menu').setAttribute('aria-expanded',String(show))}
@@ -302,7 +642,7 @@ function setImmersion(yes){immersion=yes;app.classList.toggle('immersive',yes);$
 function fullscreen(){if(immersion){let f=document.exitFullscreen||document.webkitExitFullscreen;if(nativeFS()&&f)try{Promise.resolve(f.call(document)).catch(()=>{})}catch(_){}setImmersion(false);return}setImmersion(true);let f=app.requestFullscreen||app.webkitRequestFullscreen;if(f)try{Promise.resolve(f.call(app)).catch(()=>message('Immersive view · native fullscreen unavailable'))}catch(_){message('Immersive view · native fullscreen unavailable')}}
 function buildNavigation(){for(let id of ['modebar','menuModes'])$(id).replaceChildren();expanded.forEach(i=>{let m=modes[i];for(let [id,full] of [['modebar',false],['menuModes',true]]){let b=document.createElement('button');b.dataset.mode=i;b.setAttribute('aria-pressed','false');let s=document.createElement('span');s.className='glyph';s.textContent=m.glyph;b.append(s,document.createTextNode(full?' '+m.name:m.short));b.onclick=()=>{switchMode(i);menu(false)};$(id).appendChild(b)}});}
 buildNavigation();
-$('menu').onclick=()=>menu($('menuPanel').hidden);$('closeMenu').onclick=()=>menu(false);$('home').onclick=e=>{e.preventDefault();switchMode(0)};$('sound').onclick=toggleSound;$('soundMenu').onclick=toggleSound;$('fullscreen').onclick=fullscreen;$('fullMenu').onclick=fullscreen;$('reset').onclick=()=>{switchMode(mode,true);message('Realm restored');menu(false)};
+$('menu').onclick=()=>menu($('menuPanel').hidden);$('closeMenu').onclick=()=>menu(false);$('home').onclick=e=>{e.preventDefault();switchMode(0)};$('sound').onclick=toggleSound;$('soundMenu').onclick=toggleSound;$('fullscreen').onclick=fullscreen;$('fullMenu').onclick=fullscreen;$('reset').onclick=()=>{if(mode===5&&whaleView==='free'){beginCinema();auto=true;renderContext()}else switchMode(mode,true);message('Realm restored');menu(false)};
 document.querySelectorAll('[data-quality]').forEach(b=>b.onclick=()=>{quality=b.dataset.quality;document.querySelectorAll('[data-quality]').forEach(q=>q.classList.toggle('selected',q===b));populate();resize();message(quality+' quality')});
 $('radiance').addEventListener('input',e=>{radiance=Number(e.target.value)/100;$('radianceValue').textContent=e.target.value+'%';app.style.setProperty('--radiance',radiance)});
 $('rotate').onclick=()=>{auto=!auto;$('rotate').textContent=auto?'Pause ambient rotation':'Resume ambient rotation';renderContext()};

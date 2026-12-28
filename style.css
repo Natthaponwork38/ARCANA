@@ -31,3 +31,8 @@ header{padding:25px 30px 0}.brand{opacity:.85;gap:12px}.sigil{border:none;box-sh
 
 /* Celestial blue and violet atmosphere, without image dependencies or extra motion layers. */
 #app.whale-realm{background:radial-gradient(ellipse at 30% 30%,#28345c45 0%,transparent 49%),radial-gradient(ellipse at 72% 38%,#38235664 0%,transparent 47%),radial-gradient(ellipse at 48% 58%,#10445435 0%,#050913 62%,#020409 100%)}
+
+/* Keep whale submode controls stationary when their action changes. */
+#app.whale-realm .context button:nth-child(1),#app.whale-realm .context button:nth-child(2){min-width:90px}
+#app.whale-realm .context button:nth-child(3){min-width:128px}
+@media(max-width:360px){#app.whale-realm .context button:nth-child(1),#app.whale-realm .context button:nth-child(2){min-width:76px}#app.whale-realm .context button:nth-child(3){min-width:112px}}
