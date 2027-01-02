@@ -4,7 +4,7 @@ Interactive magic and celestial particle art for full-screen touch displays.
 
 Seven realms: Arcane Spellcasting, Mystic Orb, Arcane Portal, Wizard’s Observatory, Celestial Whale, Event Horizon, and Elemental Orb.
 
-Celestial Whale is a seamless holographic particle sculpture with shimmering stardust, a gently undulating tail, and flowing pectoral fins. All realms are available in one interface.
+Celestial Whale is a seamless holographic particle sculpture with shimmering stardust, a gently undulating tail, and flowing pectoral fins. All realms are available in one interface. The app opens directly in **Whale Duet**, a two-whale ambient swim with independently animated bodies, staggered close flybys, and adaptive particle detail. Interactive and Free Swim are also available.
 
 ## Run
 

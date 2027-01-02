@@ -36,3 +36,11 @@ header{padding:25px 30px 0}.brand{opacity:.85;gap:12px}.sigil{border:none;box-sh
 #app.whale-realm .context button:nth-child(1),#app.whale-realm .context button:nth-child(2){min-width:90px}
 #app.whale-realm .context button:nth-child(3){min-width:128px}
 @media(max-width:360px){#app.whale-realm .context button:nth-child(1),#app.whale-realm .context button:nth-child(2){min-width:76px}#app.whale-realm .context button:nth-child(3){min-width:112px}}
+
+/* Four touch controls in the whale realm, wrapping on small displays. */
+#app.whale-realm .context button:nth-child(3){min-width:128px}
+#app.whale-realm .context button:nth-child(4){min-width:116px}
+@media(max-width:530px){
+ #app.whale-realm .context{max-width:365px;margin-left:auto;margin-right:auto;gap:6px}
+ #app.whale-realm .context button:nth-child(n){min-width:0;padding-inline:11px}
+}
