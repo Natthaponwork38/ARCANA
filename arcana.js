@@ -10,11 +10,12 @@ const modes=[
  {name:'Wizard’s Observatory',short:'Stars',glyph:'✦',instruction:'Drag through the stars. Tap a star to link it.'},
  {name:'Celestial Whale',short:'Whale',glyph:'◇',instruction:'Drag to orbit. Tap to scatter stardust.'},
  {name:'Event Horizon',short:'Black Hole',glyph:'◌',instruction:'Drag to orbit. Tap to feed the singularity.'},
- {name:'Elemental Orb',short:'Elements',glyph:'✺',instruction:'Choose an element. Tap to release its energy.'}];
-const expanded=[0,2,3,4,5,6,7];
+ {name:'Elemental Orb',short:'Elements',glyph:'✺',instruction:'Choose an element. Tap to release its energy.'},
+ {name:'Celestial Rays',short:'Rays',glyph:'⟡',instruction:'A shoal of starlight drifting through the cosmos.'}];
+const expanded=[0,2,3,4,5,8,6,7];
 let element=0;
 const elements=[['Fire','#ff8b38'],['Water','#41d5ff'],['Lightning','#c0a9ff'],['Aether','#80ffd5']];
-const palettes=[['#fadca6','#e8ad55','#fff8d9','#e8c58e'],['#ffab42','#ff642a','#fff1bc','#e64c28'],['#a5dfff','#a890fa','#ebfcff','#658cfd'],['#98ffd7','#4ec7a3','#f5f9cf','#7a9bf8'],['#99b9ff','#bca4fa','#ffdfad','#6b83be'],['#7af5f0','#6b94ff','#defff9','#ffdb9d'],['#ffb95f','#ed722d','#fff3c1','#d486f8'],['#ffac53','#ff7b43','#fff8dc','#fbc46d']];
+const palettes=[['#fadca6','#e8ad55','#fff8d9','#e8c58e'],['#ffab42','#ff642a','#fff1bc','#e64c28'],['#a5dfff','#a890fa','#ebfcff','#658cfd'],['#98ffd7','#4ec7a3','#f5f9cf','#7a9bf8'],['#99b9ff','#bca4fa','#ffdfad','#6b83be'],['#7af5f0','#6b94ff','#defff9','#ffdb9d'],['#ffb95f','#ed722d','#fff3c1','#d486f8'],['#ffac53','#ff7b43','#fff8dc','#fbc46d'],['#91c6ff','#829af7','#e3efff','#f8ddb0']];
 const spells=[['Ignis','Fire','#ffc371'],['Voltaris','Lightning','#81cfff'],['Vortalis','Aether','#c3a2ff'],['Luminara','Light','#fff2c7']];
 const realms=[['Verdant Wilds','#77f7ca'],['Frost Sanctum','#9de3ff'],['Astral Sea','#be9dff'],['Ember Kingdom','#ffc08b']];
 const aura=['#a7cfff','#8bffd1','#ffc27c','#c6a6ff'];
@@ -921,6 +922,335 @@ function drawWhaleDuet(pal){
 }
 app.dataset.whaleRenderer=gl?'webgl-particles':'canvas-particles';
 
+// Celestial Rays — original, seamless spotted eagle-ray-inspired particle skin.
+// The entire animal is sampled from one continuous anatomical surface; a
+// travelling wave bends the wings at their roots, not at disconnected hinges.
+const RAY_SPAN=2.16,RAY_RINGS=44,RAY_TAIL=3.12,RAY_ROOT=-1.23;
+// Eagle-ray anatomy: rounded projecting rostrum, muscular disc, swept
+// pointed fins with incurved trailing edges, small pelvic lobes.
+const rayProfile=[
+ [0,1.40,RAY_ROOT,.33],[.045,1.38,-1.225,.328],[.095,1.27,-1.19,.306],
+ [.145,1.02,-1.07,.259],[.22,.81,-.87,.18],[.30,.66,-.71,.112],
+ [.43,.46,-.57,.070],[.57,.20,-.59,.047],[.72,-.06,-.70,.032],
+ [.86,-.34,-.77,.019],[.95,-.57,-.79,.008],[1,-.76,-.76,.001]
+];
+function rayCurve(s,k){
+ s=clamp(s,0,1);let j=0;while(j<rayProfile.length-2&&s>rayProfile[j+1][0])j++;
+ const a=rayProfile[j],b=rayProfile[j+1],l=rayProfile[Math.max(0,j-1)],r=rayProfile[Math.min(rayProfile.length-1,j+2)],h=b[0]-a[0],v=(s-a[0])/h;
+ const m0=(b[k]-l[k])/(b[0]-l[0]),m1=(r[k]-a[k])/(r[0]-a[0]),v2=v*v,v3=v2*v;
+ return (2*v3-3*v2+1)*a[k]+(v3-2*v2+v)*h*m0+(-2*v3+3*v2)*b[k]+(v3-v2)*h*m1;
+}
+// The whale's palette is spatially blended into nebula clouds instead of
+// assigning a flat colour to each animal. The field is attached to the
+// anatomical coordinates, so the colour follows its flexing fins.
+function rayNebula(s,u,side){
+ const v=.50+.28*S(7.3*u+4.8*s+side*.66+.66*S(s*9.1))+.18*S(11.2*s-5.8*u+side*.52)+.09*S(16.1*u+8.9*s);
+ return smooth01(clamp(v,0,1));
+}
+function rayTintRamp(stops){
+ return Array.from({length:48},(_,i)=>{
+  const t=i/47*(stops.length-1),j=Math.min(stops.length-2,Math.floor(t)),v=t-j;
+  return stops[j].map((x,k)=>mix(x,stops[j+1][k],v));
+ });
+}
+const rayNebulaSkin=rayTintRamp([skinColors[0],skinColors[1],skinColors[2],skinColors[5],skinColors[6]]);
+const rayNebulaFog=rayTintRamp([fogColors[0],fogColors[1],fogColors[3],fogColors[4],fogColors[5]]);
+function raySkinPoint(s,u,side,up,kind=0,depth=1){
+ s=clamp(s,0,.9999);u=clamp(u,.001,.999);
+ const lead=rayCurve(s,1),trail=rayCurve(s,2),thick=Math.max(.002,rayCurve(s,3));
+ const core=Math.exp(-Math.pow(s/.18,2)),nose=Math.exp(-Math.pow((u-.08)/.135,2))*core;
+ // Blunt, projecting snout with a slight downward curve and a rounded
+ // forehead. The dorsal and ventral surfaces still meet at the edges.
+ const medial=-.075*nose+.035*core*S(PI*u);
+ const dorsal=up>0?.18*Math.exp(-Math.pow(s/.034,2)-Math.pow((u-.90)/.060,2)):0;
+ const y=medial+(up*thick*(1+.14*nose)*Math.pow(S(PI*u),.53)*(up<0?.72:1)+dorsal)*depth;
+ const neb=rayNebula(s,u,side);
+ const hotspot=clamp(Math.exp(-Math.pow((s-.18)/.105,2)-Math.pow((u-.56)/.13,2))+.66*Math.exp(-Math.pow((s-.68)/.13,2)-Math.pow((u-.36)/.18,2)),0,1);
+ return {s,u,side,y,x:mix(lead,trail,u),kind,up,neb,hotspot,phase:rand(0,TAU),j:rand(.65,1.25)};
+}
+let raySkin=null,rayMist=null,raySchool=[],rayAge=0,rayTrails=[],rayFrameDt=0;
+// Rays travel and stroke more briskly than the calm whale; use one
+// continuous swim clock so their positions, banks and wing phases agree.
+const RAY_SWIM_SPEED=1.65;
+// Same icy-blue, lavender, ivory and tiny gold highlights as Celestial Whale.
+// Every member belongs to one family of colours, without emerald/green pods.
+const rayPalettes=[
+ [skinColors[0],skinColors[1],skinColors[2],skinColors[4],skinColors[4],skinColors[5],skinColors[7],skinColors[6],skinColors[8]]
+];
+function buildRaySkin(){
+ if(raySkin)return;
+ const points=[],mist=[];
+ // Sample according to chord width, not a rectangular grid.
+ while(points.length<7200){
+  const s=R(),u=R(),side=R()<.5?-1:1,up=R()<.60?1:-1;
+  if(R()*2.65>rayCurve(s,1)-rayCurve(s,2))continue;
+  points.push(raySkinPoint(s,u,side,up,0,R()<.08?rand(.30,.92):1));
+ }
+ // Fine luminous stardust along the leading/trailing silhouette and
+ // softly broken filigree. Their densities taper near the tips.
+ for(let i=0;i<1950;i++){
+  const s=Math.pow(R(),.91),side=R()<.5?-1:1,up=R()<.55?1:-1,u=R()<.56?rand(.002,.037):rand(.958,.998);
+  points.push(raySkinPoint(s,u,side,up,1));
+ }
+ for(let i=0;i<1250;i++){
+  const s=rand(.12,.94),side=R()<.5?-1:1,u=clamp([.22,.43,.65,.82][i%4]+.065*S(s*7+i%4)+rand(-.021,.021),.07,.94);
+  points.push(raySkinPoint(s,u,side,1,i%23===0?4:3));
+ }
+ // Pearl-white star clusters on the dorsal wing. Irregular spotted pattern
+ // belongs to the continuous skin and follows the full deformation.
+ for(const side of [-1,1])for(let row=0;row<12;row++){
+  const s0=.06+row*.076+rand(-.022,.022),chord=rayCurve(s0,1)-rayCurve(s0,2);
+  const per=Math.max(2,Math.round(chord*5));
+  for(let j=0;j<per;j++){
+   const u0=(j+.62+rand(-.16,.16))/(per+.18),r=rand(.015,.037)*(1-.28*s0);
+   if(u0<.055||u0>.94)continue;
+   for(let k=0;k<15;k++){
+    const a=rand(0,TAU),rr=r*Math.sqrt(R()),ds=C(a)*rr/RAY_SPAN,du=S(a)*rr/Math.max(.10,chord);
+    const p=raySkinPoint(s0+ds,u0+du,side,1,2);
+    p.j*=k===0?1.45:.92;points.push(p);
+   }
+  }
+ }
+ // A single slender tapering whip, flexing from the same central body.
+ for(let i=0;i<1250;i++){
+  const u=Math.pow(R(),.84),a=rand(0,TAU),r=.051*Math.pow(1-u,1.9)+.0025;
+  points.push({kind:5,u,s:0,side:1,x:RAY_ROOT-RAY_TAIL*u,y:r*C(a),z:r*S(a),phase:rand(0,TAU),j:rand(.55,1.02)});
+ }
+ while(mist.length<1700){
+  const s=R(),u=R(),side=R()<.5?-1:1,up=R()<.55?1:-1;
+  if(R()*2.65>rayCurve(s,1)-rayCurve(s,2))continue;
+  mist.push(raySkinPoint(s,u,side,up,0,rand(.10,.90)));
+ }
+ // A thicker head/shoulder, rostrum, fin roots and small dorsal ridge.
+ // Sample these directly on the same deformed surface, not separate pieces.
+ for(let i=0;i<1050;i++){
+  const s=Math.pow(R(),1.7)*.24,u=i%4===0?rand(.006,.13):rand(.07,.86),side=R()<.5?-1:1;
+  points.push(raySkinPoint(s,u,side,R()<.66?1:-1,i%4===0?1:0));
+ }
+ for(let i=0;i<240;i++)points.push(raySkinPoint(rand(0,.051),rand(.83,.965),R()<.5?-1:1,1,0));
+ // On the underside, five understated curved gill rows near each shoulder.
+ for(const side of [-1,1])for(let row=0;row<5;row++)for(let k=0;k<45;k++){
+  const v=k/44,s=.065+.105*v,u=.34+row*.044+.028*S(PI*v);
+  points.push(raySkinPoint(s,u+rand(-.006,.006),side,-1,3));
+ }
+ // Tiny stellar nuclei in a few blue-violet clouds, scattered across
+ // the continuous surface rather than floating as separate ornaments.
+ for(let i=0;i<420;i++){
+  const k=i%3,s=clamp([.17,.42,.69][k]+normal()*.049,0,.97),u=clamp([.56,.73,.35][k]+normal()*.064,.025,.97);
+  points.push(raySkinPoint(s,u,R()<.5?-1:1,R()<.78?1:-1,6));
+ }
+ raySkin=shuffled(points);rayMist=shuffled(mist);
+}
+// One cohesive school, moving through a single shared migration path.
+// Staggered 3D spacing keeps neighbors together without a rigid grid.
+let rayFlock=null;
+function flockCenter(time){
+ const g=rayFlock,theta=g.phase+.027*time+.11*S(time*.012+g.seed);
+ const x=9.4*S(theta)+.44*S(time*.010+.7);
+ const y=1.55*S(theta+.45)+.45*S(theta*2+g.seed)+.42*S(time*.018);
+ const z=-24.3+9.1*C(theta)+.35*S(time*.015+.4);
+ return [x,y,z];
+}
+function flockFrame(time){
+ const p=flockCenter(time),a=flockCenter(time-.15),b=flockCenter(time+.15);
+ const f=unit3(b.map((v,i)=>v-a[i])),side=unit3(cross3(f,[0,1,0])),up=unit3(cross3(side,f));
+ return {p,f,side,up};
+}
+function resetRaySchool(){
+ buildRaySkin();raySchool=[];rayTrails=[];rayAge=0;rayFrameDt=0;
+ rayFlock={phase:-.22,seed:rand(0,TAU)};
+ const slots=[];
+ // Irregular ellipsoidal packing; separation in all three dimensions.
+ // 27 positions, all stored relative to the same moving coordinate frame.
+ const rows=[3,5,6,6,5,2],longs=[6.1,3.68,1.22,-1.22,-3.68,-6.1];
+ for(let row=0;row<rows.length;row++)for(let j=0;j<rows[row];j++){
+  const count=rows[row],lane=j-(count-1)*.5;
+  slots.push({long:longs[row]+rand(-.44,.44),lateral:lane*1.92+(row%2?.36:-.36)+rand(-.41,.41),height:1.66*S(j*2.15+row*1.67)+rand(-.63,.63)});
+ }
+ for(const [i,p] of slots.entries()){
+  const scale=rand(.61,.84);
+  raySchool.push({g:rayFlock,tier:1,id:i,scale,long:p.long,lateral:p.lateral,height:p.height,seed:rand(0,TAU),wingPhase:rand(0,TAU),wingRate:rand(.58,.79),wingAmp:rand(.88,1.12),bankBase:rand(.28,.55),palette:0,q:null,bank:0,world:[0,0,0],matrix:null,wing:new Float32Array(2*(RAY_RINGS+1)*3),trailClock:rand(0,.6),renderWeight:0});
+ }
+ app.dataset.rayCount=String(raySchool.length);app.dataset.rayFlocks='1';
+ updateRaySchool(0,true);
+}
+function rayTrack(r,time){
+ const frame=flockFrame(time),{p,f,side,up}=frame;
+ // Slow contraction/expansion of the same school, plus local swimming
+ // variation. No separate orbits and no detached foreground animals.
+ const breathe=1+.10*S(time*.041+rayFlock.seed);
+ const forward=r.long*(1+.045*S(time*.034))+ .18*S(time*.079+r.seed);
+ const lateral=r.lateral*breathe+.22*S(time*.064+r.seed);
+ const height=r.height+.23*S(time*.081+r.seed)+.18*S(time*.045+r.long*.31);
+ return p.map((v,i)=>v+f[i]*forward+side[i]*lateral+up[i]*height);
+}
+function rayPose(r,dt,initial=false){
+ const p=rayTrack(r,rayAge),before=rayTrack(r,rayAge-.10),after=rayTrack(r,rayAge+.10),f=unit3(after.map((x,i)=>x-before[i]));
+ let q=r.q;
+ if(initial||!q){
+  q=qSwing([1,0,0],f);
+  const m=quatMatrix(q),u=[m[1],m[4],m[7]],ideal=unit3(add3([0,1,0],f,-f[1]));
+  if(Math.hypot(f[0],f[2])>.16)q=qNorm(quatMul(q,qX(Math.atan2(dot3(cross3(u,ideal),f),dot3(u,ideal)))));
+ }else{
+  let m=quatMatrix(q),old=[m[0],m[3],m[6]];
+  q=qNorm(quatMul(qLimited(qSwing(old,f),.57*dt),q));
+  m=quatMatrix(q);old=[m[0],m[3],m[6]];const u=[m[1],m[4],m[7]],h=Math.hypot(old[0],old[2]);
+  if(h>.20){const ideal=unit3(add3([0,1,0],old,-old[1])),a=Math.atan2(dot3(cross3(u,ideal),old),dot3(u,ideal));q=qNorm(quatMul(q,qX(clamp(a*.35,-.12,.12)*smooth01((h-.20)/.45)*dt)))}
+ }
+ const v0=unit3(p.map((x,i)=>x-before[i])),v1=unit3(after.map((x,i)=>x-p[i])),bend=v1.map((x,i)=>(x-v0[i])/.10),m=quatMatrix(q);
+ const curve=dot3(bend,[m[2],m[5],m[8]]);
+ const desired=clamp(r.bankBase+.38*S(rayAge*.027+.70)+.12*S(rayAge*.052+r.seed)-curve*1.25,-1.14,1.14);
+ r.bank=initial?desired:mix(r.bank,desired,1-Math.exp(-dt*.93));
+ r.q=q;r.matrix=quatMatrix(quatMul(q,qX(r.bank)));r.world=p;r.depth=-p[2];r.forward=f;
+ r.focal=focalLength();r.phase=r.wingPhase+rayAge*r.wingRate+.12*S(rayAge*.13+r.seed);
+ r.glide=.72+.28*(.5+.5*S(rayAge*.079+r.seed));
+}
+function updateRaySchool(dt,initial=false){
+ if(!auto&&!initial)dt=0;rayFrameDt=dt;const swimDt=dt*RAY_SWIM_SPEED;rayAge+=swimDt;
+ for(let i=rayTrails.length-1;i>=0;i--){const p=rayTrails[i];p.life-=dt;if(p.life<=0)rayTrails.splice(i,1)}
+ for(const r of raySchool){rayPose(r,swimDt,initial);r.trailClock+=dt}
+}
+function prepareRayWing(r){
+ // Integrate curved cross-sections at equal arc-length intervals. The
+ // underside and the dorsal spots follow exactly the same flexible skin.
+ const step=RAY_SPAN/RAY_RINGS,arr=r.wing;
+ for(let side=0;side<2;side++){
+  let z=0,y=0,old=0,base=side*(RAY_RINGS+1)*3,lag=side===0?-.11:.11;
+  arr[base]=arr[base+1]=arr[base+2]=0;
+  for(let i=1;i<=RAY_RINGS;i++){
+   const s=i/RAY_RINGS,env=Math.pow(smooth01((s-.08)/.92),.85),angle=(1.22*r.wingAmp*r.glide*S(r.phase-s*1.88+lag)+.15*S(r.phase*1.9-s*2.7))*env+.09*s;
+   const mid=(old+angle)*.5;z+=step*C(mid);y+=step*S(mid);let k=base+i*3;
+   arr[k]=z;arr[k+1]=y;arr[k+2]=angle;old=angle;
+  }
+ }
+}
+const rayQ=new Float32Array(6),rayWorld=new Float32Array(3);
+function rayProject(r,p){
+ let x=p.x,y=p.y,z=0,front=1;
+ if(p.kind===5){
+  const u=p.u,env=Math.pow(u,1.4);y+=.19*env*S(r.phase-u*3.5)+.045*u;z=p.z+.24*env*S(r.phase*.67-u*3.9+r.bank);
+ }else{
+  const j=p.s*RAY_RINGS,i=Math.min(RAY_RINGS-1,Math.floor(j)),f=j-i,k=(p.side<0?0:(RAY_RINGS+1)*3)+i*3,w=r.wing;
+  let span=mix(w[k],w[k+3],f),lift=mix(w[k+1],w[k+4],f),a=mix(w[k+2],w[k+5],f);
+  // Chord-wise twist: the trailing edge ripples slightly after the leading
+  // edge. This keeps the moving outline soft instead of folding like paper.
+  const twist=(p.u-.5)*.27*p.s*p.s*S(r.phase-p.s*1.75-.65);
+  const thickness=y;y=lift+thickness*C(a)+twist;z=p.side*(span-thickness*S(a));
+  const m=r.matrix;
+  front=(p.up||1)*(m[7]*C(a)-p.side*m[8]*S(a));
+  x+=.055*p.s*p.s*S(r.phase-p.s*1.65+p.u*.7);
+ }
+ // Tiny body heave and a flexible rear-body wave; the nose stays stable.
+ y+=.035*S(r.phase-.25)+.05*Math.max(0,-x-.25)*S(r.phase-1.20+x*.6);
+ const m=r.matrix,scale=r.scale,wx=r.world[0]+scale*(m[0]*x+m[1]*y+m[2]*z),wy=r.world[1]+scale*(m[3]*x+m[4]*y+m[5]*z),wz=r.world[2]+scale*(m[6]*x+m[7]*y+m[8]*z),d=-wz,F=r.focal;
+ rayWorld[0]=wx;rayWorld[1]=wy;rayWorld[2]=wz;
+ if(d<=NEAR_PLANE){rayQ[0]=rayQ[1]=-1e8;rayQ[2]=0;rayQ[3]=0;rayQ[4]=d;return rayQ}
+ rayQ[0]=W*.5+wx*F/d;rayQ[1]=H*.5-wy*F/d;rayQ[2]=F/d*scale;rayQ[3]=smooth01((d-NEAR_PLANE)/.85);rayQ[4]=d;rayQ[5]=front;return rayQ;
+}
+const rayProbes=[];
+for(const side of [-1,1])for(let i=0;i<=10;i++)for(const u of [.002,.42,.998])
+ rayProbes.push(raySkinPoint(i/10,u,side,1));
+for(const u of [.0,.5,.99])rayProbes.push({kind:5,x:RAY_ROOT-RAY_TAIL*u,y:0,z:0,u,s:0,side:1});
+function rayBounds(r){
+ const F=focalLength(),d=r.depth,px=W*.5+r.world[0]*F/d,py=H*.5-r.world[1]*F/d,ps=F/d*r.scale;
+ const margin=4.4*r.scale*F/Math.max(.8,d-3.0*r.scale);
+ if(px+margin<-45||px-margin>W+45||py+margin<-45||py-margin>H+45)return null;
+ prepareRayWing(r);
+ let l=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+ for(const p of rayProbes){
+  const q=rayProject(r,p);if(q[3]<=.001)continue;
+  l=Math.min(l,q[0]);right=Math.max(right,q[0]);top=Math.min(top,q[1]);bottom=Math.max(bottom,q[1]);
+ }
+ if(right<-55||l>W+55||bottom<-55||top>H+55)return null;
+ // Estimate body coverage separately from its long, almost weightless tail.
+ const area=Math.max(0,Math.min(W,px+ps*1.85)-Math.max(0,px-ps*1.85))*Math.max(0,Math.min(H,py+ps*1.45)-Math.max(0,py-ps*1.45))/(W*H);
+ const weight=Math.pow(Math.max(.0007,area),.58)*(r.tier===0?1.27:r.tier===1?1:.78);
+ return {r,ps,weight,area};
+}
+function emitRayTrail(r){
+ if(r.id%3!==0||!auto||r.trailClock<.52)return;r.trailClock%=.52;
+ const q=rayProject(r,{kind:5,x:RAY_ROOT-RAY_TAIL*.85,y:0,z:0,u:.85,s:0,side:1});
+ if(q[3]<.05||q[0]<-55||q[0]>W+55||q[1]<-55||q[1]>H+55)return;
+ for(let i=0;i<2;i++){const life=rand(3.8,6.2);rayTrails.push({x:rayWorld[0]+normal()*.07,y:rayWorld[1]+normal()*.08,z:rayWorld[2]+normal()*.07,life,max:life,size:rand(1.3,3.2),palette:r.palette})}
+ if(rayTrails.length>220)rayTrails.splice(0,rayTrails.length-220);
+}
+function drawRayTrails(){
+ const F=focalLength();
+ for(const p of rayTrails){const d=-p.z;if(d<=NEAR_PLANE)continue;const f=p.life/p.max;add(W*.5+p.x*F/d,H*.5-p.y*F/d,p.size*clamp(Math.sqrt(F/d/100),.5,1.6),rayPalettes[p.palette][2],.48*f*f)}
+}
+function drawRayAnimal(info,n){
+ const r=info.r,colors=rayPalettes[r.palette];
+ const unit=clamp(Math.sqrt(info.ps/110),.92,1.90),opacity=clamp(1.10-r.depth*.011,.72,.97);
+ const light=Math.sqrt(radiance),clock=t*1.12+r.seed;
+ // Translucent nebulae inside the body: the very same blue/violet fog
+ // ramp used for Celestial Whale, with a little pale blue stellar light.
+ const fogN=Math.min(rayMist.length,Math.max(54,Math.round(n*.22)));
+ for(let i=0;i<fogN;i++){
+  const p=rayMist[i],q=rayProject(r,p);if(q[3]<=.01)continue;
+  const hue=clamp(p.neb+.075*S(r.seed+p.s*3.1),0,1);
+  const col=rayNebulaFog[Math.round(hue*47)];
+  const fog=clamp(q[2]*(.25+.18*(.5+.5*S(p.phase))),7,88);
+  add(q[0],q[1],fog,col,(.064+.031*S(p.phase+clock)**2)*(.79+.51*(1-p.s)+.42*p.hotspot)*opacity*q[3]*light,true);
+  if(p.hotspot>.58&&i%4===0)add(q[0],q[1],fog*.62,skinColors[hue>.58?6:1],.122*p.hotspot*opacity*q[3],true);
+ }
+ for(let i=0;i<n;i++){
+  const p=raySkin[i],q=rayProject(r,p);if(q[3]<.006||q[0]<-55||q[0]>W+55||q[1]<-55||q[1]>H+55)continue;
+  const tw=.5+.5*S(clock*(.91+(i%7)*.038)+p.phase),spark=tw*tw*tw;
+  const perspective=clamp(q[2]/Math.max(.001,info.ps),.48,2.25),neb=p.neb??.30,hue=clamp(neb+.065*S(r.seed+p.s*3.1),0,1);
+  const tint=rayNebulaSkin[Math.round(hue*47)];
+  let color=tint,alpha=(.40+.47*spark)*(.85+.29*(1-p.s)),size=2.12+.93*spark;
+  // Like the whale's fine gold/white filigree, the leading edge shines
+  // with pinprick stars rather than a hard luminous stroke.
+  if(p.kind===1){
+   color=i%5===0?colors[6]:i%3===0?colors[4]:hue>.62?colors[7]:colors[2];
+   alpha=.76+.40*spark;size=2.37+1.04*spark;
+  }else if(p.kind===2){
+   color=i%13===0?colors[6]:colors[4];alpha=.72+.44*spark;size=2.45+1.55*spark;
+  }else if(p.kind===3){
+   color=i%5===0?colors[6]:i%4===0?colors[4]:hue>.50?colors[7]:colors[2];alpha=.43+.53*spark;size=1.96+1.04*spark;
+  }else if(p.kind===4){color=colors[6];alpha=.72+.42*spark;size=2.10+1.5*spark}
+  else if(p.kind===5){color=i%11===0?colors[7]:i%17===0?colors[6]:colors[2];alpha=(.78+.37*spark)*(1-.49*p.u);size=(2.05+.84*spark)*(1-.31*p.u)}
+  else if(p.kind===6){
+   color=i%7===0?colors[4]:hue>.57?colors[7]:colors[2];alpha=.63+.41*spark;size=2.55+1.7*spark;
+  }else if(i%7===0){color=hue>.64?colors[7]:colors[2];alpha+=.20}
+  if(p.kind!==5){
+   const f=q[5],rim=Math.pow(1-Math.min(1,Math.abs(f)),1.7);
+   alpha*=f>=0?1.06:.66+.25*rim;
+   if(p.kind===0)alpha+=.18*rim;
+  }
+  const jewel=(p.kind===2||p.kind===4||p.kind===6)&&i%53===0&&spark>.35;
+  add(q[0],q[1],size*p.j*unit*perspective*light,color,alpha*light*opacity*q[3],false,true);
+  if(jewel)add(q[0],q[1],(7+7*spark)*unit*perspective,colors[4],.48*spark*opacity*q[3]);
+  if(p.kind===1&&i%7===0)add(q[0],q[1],(5.5+4*spark)*unit*perspective,hue>.62?colors[7]:colors[2],.13*opacity*q[3],true);
+ }
+ // Fine thread of stars running along the tapering whip; fixed small
+ // budget so even distant members remain recognizably eagle rays.
+ const tailN=Math.round(clamp(info.ps*.72,38,96));
+ for(let j=0;j<tailN;j++){
+  const u=(j+.4)/tailN,q=rayProject(r,{kind:5,x:RAY_ROOT-RAY_TAIL*u,y:0,z:0,u,s:0,side:1});
+  if(q[3]<.01)continue;
+  const glint=.56+.44*S(t*1.2+u*17+r.seed);
+  add(q[0],q[1],(1.72+.58*glint)*unit*(1-.40*u),colors[j%13===0?6:j%9===0?4:1],(.60+.28*glint)*(1-.48*u)*opacity*q[3],false,true);
+ }
+ // Subtle eye stars flank the pointed rostrum; never cartoon eyes.
+ if(r.tier!==2&&info.ps>43)for(const side of [-1,1]){
+  const p=raySkinPoint(.126,.15,side,1,2);p.y+=.022;const q=rayProject(r,p);
+  add(q[0],q[1],Math.max(3,unit*4.7),colors[0],.34*opacity*q[3],true);add(q[0],q[1],Math.max(2,unit*2.7),colors[4],.85*opacity*q[3]);
+ }
+ emitRayTrail(r);
+}
+function drawRaySchool(){
+ if(!raySchool.length)return;drawRayTrails();
+ const visible=raySchool.map(rayBounds).filter(Boolean);
+ const cap=(gl?{lite:12500,balanced:24500,high:27500}:{lite:6800,balanced:14000,high:18300})[quality]*(W<H?.82:1);
+ const sum=visible.reduce((a,b)=>a+b.weight,0)||1;
+ app.dataset.rayVisible=String(visible.filter(v=>v.area>.001).length);
+ for(const info of visible.sort((a,b)=>b.r.depth-a.r.depth)){
+  const n=Math.min(raySkin.length,Math.max(75,Math.floor(cap*(.88*info.weight/sum+.12/Math.max(1,visible.length)))));
+  drawRayAnimal(info,n);
+ }
+}
+
 function blackhole(){
  let k=R(),a=R()*TAU;
  if(k<.67){let r=rand(.82,2.77),theta=a+r*.85+normal()*.1;return [r*C(theta),normal()*(.055+.07*r),r*S(theta)]}
@@ -974,19 +1304,19 @@ function feed(){burst(W/2,H*(immersion?.5:.41),'#eeb66a',.65);energy=1.5;message
 function chooseElement(i){element=i;setAccent(elements[i][1]);burst(W/2,H*(immersion?.5:.41),elements[i][1],1.1);renderContext();message(elements[i][0]);chime(440+i*75)}
 function awaken(){setAccent(aura[orbHue]);burst(W/2,H*(immersion?.5:.41),aura[orbHue],1.1);message('Aether awakened');chime(490)}
 function openPortal(i){realm=i===undefined?(opened?(realm+1)%4:0):i;opened=true;setAccent(realms[realm][1]);burst(W/2,H*(immersion?.5:.41),realms[realm][1]);message(realms[realm][0]);renderContext();chime(340)}
-function switchMode(n,quiet=false){whaleView='interactive';cine=null;closeBuddy=null;seaSpray=[];starWake=[];seaRipples=[];app.classList.remove('free-swim');app.dataset.whaleView='interactive';delete app.dataset.whalePass;delete app.dataset.whaleRoute;mode=expanded.includes(n)?n:0;zoomTo=1;rxTo=mode===5?.58:0;ryTo=mode===5?-.27:0;spin=0;app.classList.toggle('whale-realm',mode===5);energy=.45;accent=null;accentMix=0;if(mode===7)setAccent(elements[element][1]);opened=false;page=0;turn=0;linked=[];retarget();makeNodes();$('heading').textContent=modes[mode].name;$('instruction').textContent=modes[mode].instruction;app.style.setProperty('--aura',wash[mode]);document.querySelectorAll('[data-mode]').forEach(b=>{let yes=+b.dataset.mode===mode;b.classList.toggle('selected',yes);b.setAttribute('aria-pressed',String(yes))});renderContext();if(!quiet){message(modes[mode].name);chime(260+mode*70)}}
+function switchMode(n,quiet=false){whaleView='interactive';cine=null;closeBuddy=null;seaSpray=[];starWake=[];seaRipples=[];app.classList.remove('free-swim');app.dataset.whaleView='interactive';delete app.dataset.whalePass;delete app.dataset.whaleRoute;mode=expanded.includes(n)?n:0;zoomTo=1;rxTo=mode===5?.58:0;ryTo=mode===5?-.27:0;spin=0;app.classList.toggle('whale-realm',mode===5);app.classList.toggle('rays-realm',mode===8);if(mode===8){auto=true;resetRaySchool()}else{raySchool=[];rayTrails=[];delete app.dataset.rayCount;delete app.dataset.rayVisible}energy=.45;accent=null;accentMix=0;if(mode===7)setAccent(elements[element][1]);opened=false;page=0;turn=0;linked=[];retarget();makeNodes();$('heading').textContent=modes[mode].name;$('instruction').textContent=modes[mode].instruction;app.style.setProperty('--aura',wash[mode]);document.querySelectorAll('[data-mode]').forEach(b=>{let yes=+b.dataset.mode===mode;b.classList.toggle('selected',yes);b.setAttribute('aria-pressed',String(yes))});renderContext();if(!quiet){message(modes[mode].name);chime(260+mode*70)}}
 function contextButton(label,fn,selected=false,toggle=false){for(let id of ['context','menuContext']){let b=document.createElement('button');b.textContent=label;b.onclick=()=>{fn();if(id==='menuContext')menu(false)};if(selected)b.classList.add('selected');if(toggle)b.setAttribute('aria-pressed',String(selected));$(id).appendChild(b)}}
-function renderContext(){ $('rotate').textContent=mode===5&&whaleView!=='interactive'?(auto?'Pause swim':'Resume swim'):(auto?'Pause ambient rotation':'Resume ambient rotation');$('context').replaceChildren();$('menuContext').replaceChildren();if(mode===0)spells.forEach((s,i)=>contextButton(s[1],()=>cast(i)));if(mode===5){contextButton('Interactive',()=>setWhaleView('interactive'),whaleView==='interactive',true);contextButton('Free Swim',()=>setWhaleView('free'),whaleView==='free',true);contextButton('Whale Duet',()=>setWhaleView('close'),whaleView==='close',true);if(whaleView==='interactive')contextButton('Release stardust',()=>whaleSpark());else{let b=document.createElement('button');b.textContent=auto?'Pause swim':'Resume swim';b.onclick=()=>{auto=!auto;renderContext()};$('context').appendChild(b)}}if(mode===6)contextButton('Feed energy',feed);if(mode===7)elements.forEach((e,i)=>contextButton(e[0],()=>chooseElement(i),i===element));if(mode===2){contextButton('Awaken',awaken);contextButton('Change aura',()=>{orbHue=(orbHue+1)%4;awaken()})}if(mode===3){realms.forEach((r,i)=>contextButton(r[0],()=>openPortal(i),opened&&realm===i));if(opened)contextButton('Close portal',()=>{opened=false;accentMix=0;renderContext()})}if(mode===4){contextButton('Clear constellation',()=>{linked=[];message('Constellation cleared')});contextButton(auto?'Pause orbit':'Resume orbit',()=>{auto=!auto;renderContext()})}}
+function renderContext(){ $('rotate').textContent=(mode===8||mode===5&&whaleView!=='interactive')?(auto?'Pause swim':'Resume swim'):(auto?'Pause ambient rotation':'Resume ambient rotation');$('context').replaceChildren();$('menuContext').replaceChildren();if(mode===0)spells.forEach((s,i)=>contextButton(s[1],()=>cast(i)));if(mode===5){contextButton('Interactive',()=>setWhaleView('interactive'),whaleView==='interactive',true);contextButton('Free Swim',()=>setWhaleView('free'),whaleView==='free',true);contextButton('Whale Duet',()=>setWhaleView('close'),whaleView==='close',true);if(whaleView==='interactive')contextButton('Release stardust',()=>whaleSpark());else{let b=document.createElement('button');b.textContent=auto?'Pause swim':'Resume swim';b.onclick=()=>{auto=!auto;renderContext()};$('context').appendChild(b)}}if(mode===8)contextButton(auto?'Pause swim':'Resume swim',()=>{auto=!auto;renderContext()});if(mode===6)contextButton('Feed energy',feed);if(mode===7)elements.forEach((e,i)=>contextButton(e[0],()=>chooseElement(i),i===element));if(mode===2){contextButton('Awaken',awaken);contextButton('Change aura',()=>{orbHue=(orbHue+1)%4;awaken()})}if(mode===3){realms.forEach((r,i)=>contextButton(r[0],()=>openPortal(i),opened&&realm===i));if(opened)contextButton('Close portal',()=>{opened=false;accentMix=0;renderContext()})}if(mode===4){contextButton('Clear constellation',()=>{linked=[];message('Constellation cleared')});contextButton(auto?'Pause orbit':'Resume orbit',()=>{auto=!auto;renderContext()})}}
 function colorFor(d){return PAL[mode][d.c]}
-function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-prev)/1000||.016,.1);prev=now;t+=dt;if(auto)orbitTime+=dt;energy*=Math.exp(-dt*1.55);turn=Math.max(0,turn-dt*1.2);accentMix=Math.max(mode===3&&opened?.8:mode===7&&accent?1:mode===2&&accent?.44:0,accentMix-dt*.22);morph=Math.min(1,morph+dt*.62);zoom=mix(zoom,zoomTo,.09);rx=mix(rx,rxTo,.075);ry=mix(ry,ryTo,.075);if(auto&&pointers.size===0)spin+=dt*(mode===4?.085:.029);if(mode===5&&whaleView==='free')updateCinema(dt);else if(mode===5&&whaleView==='close')updateCloseCinema(dt);begin();if(mode===5&&whaleView!=='interactive'){drawStarSea();drawStarWake();}if(mode===5&&whaleView!=='close'&&(whaleView==='interactive'||cine?.visible))drawWhaleMist();
+function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-prev)/1000||.016,.1);prev=now;t+=dt;if(auto)orbitTime+=dt;energy*=Math.exp(-dt*1.55);turn=Math.max(0,turn-dt*1.2);accentMix=Math.max(mode===3&&opened?.8:mode===7&&accent?1:mode===2&&accent?.44:0,accentMix-dt*.22);morph=Math.min(1,morph+dt*.62);zoom=mix(zoom,zoomTo,.09);rx=mix(rx,rxTo,.075);ry=mix(ry,ryTo,.075);if(auto&&pointers.size===0)spin+=dt*(mode===4?.085:.029);if(mode===5&&whaleView==='free')updateCinema(dt);else if(mode===5&&whaleView==='close')updateCloseCinema(dt);else if(mode===8)updateRaySchool(dt);begin();if(mode===5&&whaleView!=='interactive'){drawStarSea();drawStarWake();}if(mode===5&&whaleView!=='close'&&(whaleView==='interactive'||cine?.visible))drawWhaleMist();
  const pal=mode===7?[hex(elements[element][1]),hex(elements[element][1]),[.94,.98,1],hex(elements[element][1])]:PAL[mode], strength=energy*.7, cx=W*.5,cy=H*(immersion?.5:.41);const sparkPal=pal.map(col=>accent&&accentMix>0?[mix(col[0],accent[0],accentMix*.72),mix(col[1],accent[1],accentMix*.72),mix(col[2],accent[2],accentMix*.72)]:col);
  const starCam=mode===5&&whaleView==='close'?cine?.camera:null;
  for(let s of stars){const parallax=.006+.015*clamp((s.s-1.5)/12,0,1),dx=starCam?starCam[0]*parallax:0,dy=starCam?starCam[1]*parallax*W/H:0;
   let x=(((s.x+S(t*.035+s.p)*.013-(mode===5?orbitTime*(whaleView!=='interactive'?.0014:.006):0)-dx)%1+1)%1)*W,y=(((s.y+C(t*.023+s.p)*.014+dy)%1+1)%1)*H;if(mode===6&&Math.hypot(x-cx,y-cy)<Math.min(W*.17,H*(immersion?.19:.156))*zoom*.83)continue;add(x,y,s.s*radiance,pal[s.c],s.a*(.85+.4*S(t*s.s*.26+s.p)))}
- for(let p of floor){if(mode===5)continue;let q=project(p.x,p.y,p.z);if(mode===6&&Math.hypot(q[0]-cx,q[1]-cy)<Math.min(W*.17,H*(immersion?.19:.156))*zoom*.83)continue;add(q[0],q[1],p.s*q[2]*radiance,pal[p.c],p.a*(.85+.35*S(t+p.phase)))}
+ for(let p of floor){if(mode===5||mode===8)continue;let q=project(p.x,p.y,p.z);if(mode===6&&Math.hypot(q[0]-cx,q[1]-cy)<Math.min(W*.17,H*(immersion?.19:.156))*zoom*.83)continue;add(q[0],q[1],p.s*q[2]*radiance,pal[p.c],p.a*(.85+.35*S(t+p.phase)))}
  const drift=mode===3?.065:mode===2?.075:.034, angle=orbitTime*(mode===3?.33:mode===4?.09:mode===0?.035:0);
  const ca=C(angle),sa=S(angle), touch=pointer&&pointers.size>0?pointer:null;
- if(mode!==5)for(let di=0;di<dots.length;di++){let d=dots[di];let spring=1-Math.exp(-dt*(4.5+4*morph));d.x=mix(d.x,d.tx,spring);d.y=mix(d.y,d.ty,spring);d.z=mix(d.z,d.tz,spring);
+ if(mode!==5&&mode!==8)for(let di=0;di<dots.length;di++){let d=dots[di];let spring=1-Math.exp(-dt*(4.5+4*morph));d.x=mix(d.x,d.tx,spring);d.y=mix(d.y,d.ty,spring);d.z=mix(d.z,d.tz,spring);
   let wave=S(t*d.f+d.phase),x=d.x+wave*drift,y=d.y+C(t*d.f*.73+d.phase)*drift,z=d.z+S(t*.65+d.phase)*drift;
   if(mode===0||mode===3){let xx=x*ca-y*sa;y=x*sa+y*ca;x=xx}
   if(mode===2||mode===7){let a=orbitTime*.10+d.c*.018,xx=x*C(a)-z*S(a);z=x*S(a)+z*C(a);x=xx;let scale=1+.035*S(t*1.6+d.phase)+strength*.16;x*=scale;y*=scale;z*=scale}
@@ -999,17 +1329,17 @@ function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-prev)/
   let shimmer=.5+.5*S(d.phase+t*d.f*2.4),twinkle=shimmer*shimmer*shimmer;let alpha=d.a*(.78+.55*twinkle)*(0.78+q[2]*.25)*(1+strength*.48)*radiance,size=d.s*q[2]*(1.12+.34*twinkle+strength*.17)*radiance;
   let col=sparkPal[d.c];add(px,py,size,col,alpha);if(mode!==5&&d.s>8&&d.a>.75)add(px,py,size*(1.75+.5*twinkle),col,alpha*(.12+.20*twinkle));
  }
- if(mode===5&&whaleView==='close')drawWhaleDuet(pal);else if(mode===5&&(whaleView==='interactive'||cine?.visible)){drawWhaleParticles();drawWhaleGlints(pal);if(whaleView!=='interactive')emitStarWake();}
+ if(mode===8)drawRaySchool();else if(mode===5&&whaleView==='close')drawWhaleDuet(pal);else if(mode===5&&(whaleView==='interactive'||cine?.visible)){drawWhaleParticles();drawWhaleGlints(pal);if(whaleView!=='interactive')emitStarWake();}
  if(mode===4){for(const n of nodes){let q=project(n.x,n.y,n.z);n.p=q;let selected=linked.includes(n);add(q[0],q[1],selected?20:13,selected?pal[2]:pal[0],.95);add(q[0],q[1],selected?35:24,pal[2],.25)}}
  for(let j=sparks.length-1;j>=0;j--){let s=sparks[j];s.life-=dt;if(s.life<=0){sparks.splice(j,1);continue}s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.99;s.vy*=.99;s.vy-=dt*7;add(s.x,s.y,s.r,s.c,Math.min(1,s.life/s.max)*.86)}
  finish();pen.clearRect(0,0,W,H);if(mode===4&&linked.length>1){pen.beginPath();linked.forEach((n,i)=>i?pen.lineTo(n.p[0],n.p[1]):pen.moveTo(n.p[0],n.p[1]));pen.strokeStyle='#deb8729c';pen.lineWidth=1;pen.shadowColor='#ffc46c';pen.shadowBlur=8;pen.stroke();pen.shadowBlur=0}
 
 }
 let moved=false,pinched=false;
-trace.addEventListener('pointerdown',e=>{if(mode===5&&whaleView!=='interactive')return;trace.setPointerCapture(e.pointerId);pointer={x:e.clientX,y:e.clientY};pointers.set(e.pointerId,pointer);if(pointers.size===1){startPoint=pointer;moved=false;pinched=false}else if(pointers.size===2){let a=[...pointers.values()];pinch=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);pinched=true}});
+trace.addEventListener('pointerdown',e=>{if(mode===8||mode===5&&whaleView!=='interactive')return;trace.setPointerCapture(e.pointerId);pointer={x:e.clientX,y:e.clientY};pointers.set(e.pointerId,pointer);if(pointers.size===1){startPoint=pointer;moved=false;pinched=false}else if(pointers.size===2){let a=[...pointers.values()];pinch=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);pinched=true}});
 trace.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;let old=pointers.get(e.pointerId),p={x:e.clientX,y:e.clientY};pointer=p;pointers.set(e.pointerId,p);if(pointers.size===2){let a=[...pointers.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);if(pinch>0)zoomTo=clamp(zoomTo*d/pinch,.6,2.1);pinch=d;return}if(pinched)return;let dx=p.x-old.x,dy=p.y-old.y;if(startPoint&&Math.hypot(p.x-startPoint.x,p.y-startPoint.y)>14)moved=true;ryTo+=dx*.007;rxTo=clamp(rxTo+dy*.006,-1.2,1.2)});
 function end(e){if(!pointers.has(e.pointerId))return;pointers.delete(e.pointerId);if(pointers.size)return;pointer=null;if(!pinched&&e.type!=='pointercancel'){if(!moved){if(mode===0)cast(3,e.clientX,e.clientY);if(mode===5)whaleSpark(e.clientX,e.clientY);if(mode===6)feed();if(mode===7)chooseElement(element);if(mode===2)awaken();if(mode===3)openPortal();if(mode===4){let best=null,min=75;for(let n of nodes){if(!n.p||typeof n.p==='number')continue;let d=Math.hypot(n.p[0]-e.clientX,n.p[1]-e.clientY);if(d<min){min=d;best=n}}if(best&&!linked.includes(best)){linked.push(best);burst(best.p[0],best.p[1],palettes[4][2],.35);message(linked.length+' stars linked')}else burst(e.clientX,e.clientY,palettes[4][0],.3)}}}startPoint=null;pinched=false}
-trace.addEventListener('pointerup',end);trace.addEventListener('pointercancel',end);trace.addEventListener('wheel',e=>{e.preventDefault();if(mode===5&&whaleView!=='interactive')return;zoomTo=clamp(zoomTo*Math.exp(-e.deltaY*.001),.6,2.1)},{passive:false});
+trace.addEventListener('pointerup',end);trace.addEventListener('pointercancel',end);trace.addEventListener('wheel',e=>{e.preventDefault();if(mode===8||mode===5&&whaleView!=='interactive')return;zoomTo=clamp(zoomTo*Math.exp(-e.deltaY*.001),.6,2.1)},{passive:false});
 function chime(f){if(muted)return;try{audioCtx??=new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume();let at=audioCtx.currentTime,n=audioCtx.createBuffer(1,Math.floor(audioCtx.sampleRate*.42),audioCtx.sampleRate),b=n.getChannelData(0);for(let j=0;j<b.length;j++){let t=j/b.length;b[j]=(R()*2-1)*Math.sin(t*PI)*Math.pow(1-t,2)}let src=audioCtx.createBufferSource(),filter=audioCtx.createBiquadFilter(),gain=audioCtx.createGain();src.buffer=n;filter.type='bandpass';filter.frequency.setValueAtTime(f*2,at);filter.frequency.exponentialRampToValueAtTime(f*4,at+.4);gain.gain.value=.22;src.connect(filter);filter.connect(gain);gain.connect(audioCtx.destination);src.start()}catch(_){}}
 function toggleSound(){muted=!muted;$('sound').classList.toggle('active',!muted);$('sound').setAttribute('aria-label',muted?'Enable sound':'Mute sound');$('soundGlyph').textContent=muted?'♫':'♪';$('soundMenu').textContent=muted?'Enable sound':'Mute sound';if(!muted)chime(440);message(muted?'Sound off':'Sound on')}
 function menu(show){$('menuPanel').hidden=!show;$('menu').setAttribute('aria-expanded',String(show))}
@@ -1022,7 +1352,7 @@ $('menu').onclick=()=>menu($('menuPanel').hidden);$('closeMenu').onclick=()=>men
 document.querySelectorAll('[data-quality]').forEach(b=>b.onclick=()=>{quality=b.dataset.quality;document.querySelectorAll('[data-quality]').forEach(q=>q.classList.toggle('selected',q===b));populate();resize();message(quality+' quality')});
 $('radiance').addEventListener('input',e=>{radiance=Number(e.target.value)/100;$('radianceValue').textContent=e.target.value+'%';app.style.setProperty('--radiance',radiance)});
 $('rotate').onclick=()=>{auto=!auto;$('rotate').textContent=auto?'Pause ambient rotation':'Resume ambient rotation';renderContext()};
-['fullscreenchange','webkitfullscreenchange'].forEach(event=>document.addEventListener(event,()=>{if(!nativeFS()&&immersion)setImmersion(false)}));window.addEventListener('resize',resize);window.addEventListener('blur',()=>{pointers.clear();pointer=null;startPoint=null});window.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('menuPanel').hidden)menu(false);else if(immersion)fullscreen()}if(/^[1-7]$/.test(e.key)){let m=expanded[+e.key-1];if(m!==undefined)switchMode(m)}});
+['fullscreenchange','webkitfullscreenchange'].forEach(event=>document.addEventListener(event,()=>{if(!nativeFS()&&immersion)setImmersion(false)}));window.addEventListener('resize',resize);window.addEventListener('blur',()=>{pointers.clear();pointer=null;startPoint=null});window.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('menuPanel').hidden)menu(false);else if(immersion)fullscreen()}if(/^[1-8]$/.test(e.key)){let m=expanded[+e.key-1];if(m!==undefined)switchMode(m)}});
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fallback();app.dataset.whaleRenderer='canvas-particles';populate();makeBackground();resize()});
 populate();makeBackground();switchMode(5,true);for(const d of dots){d.x=d.tx;d.y=d.ty;d.z=d.tz;}morph=1;resize();rx=rxTo;ry=ryTo;setWhaleView('close');requestAnimationFrame(animate);
 })();

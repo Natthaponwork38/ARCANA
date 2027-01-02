@@ -44,3 +44,8 @@ header{padding:25px 30px 0}.brand{opacity:.85;gap:12px}.sigil{border:none;box-sh
  #app.whale-realm .context{max-width:365px;margin-left:auto;margin-right:auto;gap:6px}
  #app.whale-realm .context button:nth-child(n){min-width:0;padding-inline:11px}
 }
+
+/* Open, deep-blue star sea for Celestial Rays. The existing full-screen
+   navigation and quality settings remain shared with the other realms. */
+#app.rays-realm{background:radial-gradient(ellipse at 30% 30%,#28345c45 0%,transparent 49%),radial-gradient(ellipse at 72% 38%,#38235664 0%,transparent 47%),radial-gradient(ellipse at 48% 58%,#152d5635 0%,#050913 62%,#020409 100%)}
+#app.rays-realm .context button{min-width:105px}
